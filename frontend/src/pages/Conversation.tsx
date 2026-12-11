@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams } from "react-router";
+import { motion, AnimatePresence } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -8,6 +9,36 @@ import { useBuildStore, type BuildJson, type ReportJson } from "../lib/store";
 import { streamChat, type StreamResult } from "../lib/stream";
 
 type ModelOption = { label: string; id: string };
+
+function Message({ message }: { message: ChatMessage }) {
+  if (message.role === "user") {
+    return (
+      <motion.div
+        layout
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.2, ease: "easeOut" }}
+        className="flex justify-end"
+      >
+        <div className="max-w-[70%] rounded-2xl bg-emerald-600/10 px-4 py-2 text-sm
+                        dark:bg-emerald-500/10">
+          {message.content}
+        </div>
+      </motion.div>
+    );
+  }
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.2, ease: "easeOut" }}
+      className="prose prose-sm max-w-[85%] dark:prose-invert"
+    >
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
+    </motion.div>
+  );
+}
 
 /** The streaming conversation (phase 3): composer, live deltas, status chip. */
 export default function Conversation() {
@@ -117,45 +148,58 @@ export default function Conversation() {
 
       <div ref={scroller} className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
         {isLoading && <p className="text-sm text-zinc-400">Loading…</p>}
-        {messages.map((message, index) => (
-          <div key={index} className={message.role === "user" ? "flex justify-end" : ""}>
-            {message.role === "user" ? (
-              <div className="max-w-[70%] rounded-2xl bg-emerald-600/10 px-4 py-2 text-sm
-                              dark:bg-emerald-500/10">
-                {message.content}
-              </div>
-            ) : (
-              <div className="prose prose-sm max-w-[85%] dark:prose-invert
-                              prose-pre:bg-zinc-900 prose-code:before:content-none
-                              prose-code:after:content-none">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {message.content}
-                </ReactMarkdown>
-              </div>
-            )}
-          </div>
-        ))}
-        {(streamText || status) && (
-          <div>
-            {status && (
-              <div className="mb-2 inline-flex items-center gap-2 rounded-full
-                              bg-zinc-200/60 px-3 py-1 text-xs
-                              dark:bg-zinc-800/80">
-                <span className="h-2 w-2 animate-pulse rounded-full
-                                 bg-emerald-500" />
-                🛠️ {status}
-              </div>
-            )}
-            {streamText && (
-              <div className="prose prose-sm max-w-[85%] dark:prose-invert">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {streamText}
-                </ReactMarkdown>
-              </div>
-            )}
-          </div>
-        )}
-        {error && <p className="text-sm text-red-500">{error}</p>}
+        {messages.map((message, index) => <Message key={index} message={message} />)}
+        <AnimatePresence>
+          {(streamText || status) && (
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+            >
+              <AnimatePresence mode="wait">
+                {status ? (
+                  <motion.div
+                    key="status"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="inline-flex items-center gap-2 rounded-full
+                               bg-zinc-200/60 px-3 py-1 text-xs
+                               dark:bg-zinc-800/80"
+                  >
+                    <span className="h-2 w-2 animate-pulse rounded-full
+                                     bg-emerald-500" />
+                    🛠️ {status}
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="stream"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    className="prose prose-sm max-w-[85%] dark:prose-invert"
+                  >
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {streamText}
+                    </ReactMarkdown>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {error && (
+            <motion.p
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="text-sm text-red-500"
+            >
+              {error}
+            </motion.p>
+          )}
+        </AnimatePresence>
       </div>
 
       <form

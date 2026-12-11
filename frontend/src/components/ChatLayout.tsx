@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMe, useSetMe } from "../lib/auth";
 import { api, type ChatSummary } from "../lib/api";
 import BuildPanel from "./BuildPanel";
+import ThemeToggle from "./ThemeToggle";
 
 /** App shell: chat sidebar on the left, the active conversation on the right. */
 export default function ChatLayout() {
@@ -128,19 +129,22 @@ export default function ChatLayout() {
           ))}
         </nav>
         <footer
-          className="flex items-center justify-between border-t border-zinc-200 p-3
+          className="flex items-center justify-between gap-2 border-t border-zinc-200 p-3
                      text-sm dark:border-zinc-800"
         >
           <span className="truncate text-zinc-500 dark:text-zinc-400">
             {me?.username}
           </span>
-          <button
-            onClick={logout}
-            className="rounded-lg border border-zinc-300 px-2 py-1 text-xs
-                       hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-          >
-            Log out
-          </button>
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            <button
+              onClick={logout}
+              className="rounded-lg border border-zinc-300 px-2 py-1 text-xs
+                         hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+            >
+              Log out
+            </button>
+          </div>
         </footer>
       </aside>
       <main className="min-w-0 flex-1">

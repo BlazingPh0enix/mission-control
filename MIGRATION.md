@@ -450,15 +450,19 @@ requirements, not suggestions, and each maps to a concrete implementation:
 
 | Phase | Deliverable | Notes |
 |---|---|---|
-| 0 | `backend/` skeleton + FastAPI serving `frontend/dist` placeholder + `/gradio` still works | session middleware, `migrate.py` run against `data/user.db` |
-| 1 | Auth: sign-up, login, logout, `/api/auth/me` + frontend SignIn/SignUp pages | argon2 hashing; e2e via Playwright |
-| 2 | Chats CRUD + history schema (per-user) | backfill old `messages` into one "Imported" chat |
-| 3 | Streaming endpoint + Chat page with sidebar, markdown, status chip | parity check vs Gradio streaming |
-| 4 | Builds / Parts / Mods / Profile endpoints + panels | reuse `ui/tables.py` logic as JSON serializers |
-| 5 | ShipViewer (R3F parametric) wired to build JSON | geometry contract §3.5 |
-| 6 | Theme switch (§4.5) + motion pass (§4.6) + security hardening sign-off (§7 checklist) | light/dark/system; `prefers-reduced-motion`; §7 items ticked |
-| 7 | Docker + CI + README updates; deploy to the Space | Turso required there |
-| 8 | Delete Gradio (`app.py`, `ui/`, gradio dep, `/gradio` mount); final sweep | after parity is confirmed |
+| ✅ 0 | `backend/` skeleton + FastAPI serving `frontend/dist` placeholder + `/gradio` still works | session middleware, `migrate.py` run against `data/user.db` |
+| ✅ 1 | Auth: sign-up, login, logout, `/api/auth/me` + frontend SignIn/SignUp pages | argon2 hashing; e2e via Playwright |
+| ✅ 2 | Chats CRUD + history schema (per-user) | backfill old `messages` into one "Imported" chat |
+| ✅ 3 | Streaming endpoint + Chat page with sidebar, markdown, status chip | **StreamingResponse + own SSE encoder** (FastAPI 0.162's SSE producer mis-detects async-generator endpoints that use `Depends`) |
+| ✅ 4 | Builds / Parts / Mods / Profile endpoints + panels | per-user agent scoping (`Agent(user_id=...)`) |
+| ✅ 5 | ShipViewer (R3F parametric) wired to build JSON | geometry contract §3.5 |
+| ✅ 6 | Theme switch (§4.5) + motion pass (§4.6) + security hardening sign-off (§7 checklist) | light/dark/system; `prefers-reduced-motion`; §7 items ticked |
+| ⬜ 7 | Docker + CI + README updates; deploy to the Space | Turso required there |
+| ⬜ 8 | Delete Gradio (`app.py`, `ui/`, gradio dep, `/gradio` mount); final sweep | after parity is confirmed |
+
+Quota note: the daily budget counts against the **shared OpenRouter key** (one key =
+one 50/day free cap), so the counter is global rather than per user — §7.7's per-user
+quota only matters once users bring their own keys.
 
 Definition of parity before phase 8: every Gradio feature (chat incl. streaming + model
 pinning, build save/load/outcome, parts search, mods table, profile, quota display) has

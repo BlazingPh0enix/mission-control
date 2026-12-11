@@ -114,9 +114,11 @@ def test_api_smoke():
 @pytest.fixture
 def api_client(tmp_path):
     """A TestClient around create_api() with a throwaway user database."""
+    from backend import api as api_module
     from backend.api import create_api
     from kerbal_copilot.storage.user_db import UserDB
 
+    api_module._AUTH_HITS.clear()  # the per-IP limiter is process-global
     app = create_api(UserDB(tmp_path / "user.db", remote=False))
     with TestClient(app) as client:
         yield client

@@ -7,11 +7,12 @@ parity. Run locally with:
     uv run uvicorn backend.api:app --port 7860
 """
 import sys
+import time
 from pathlib import Path
 
 import gradio as gr
-from fastapi import FastAPI, Request, status
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI, Request, Response, status
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
@@ -26,6 +27,46 @@ if str(ROOT) not in sys.path:  # so the root-level app.py module is importable
 from kerbal_copilot.config import settings  # noqa: E402
 from kerbal_copilot.storage.user_db import UserDB  # noqa: E402
 from kerbal_copilot.ui.theme import CSS, make_theme  # noqa: E402
+
+# §7 of MIGRATION.md: hardening applied to every response
+_AUTH_HITS: dict[str, list[float]] = {}
+AUTH_RATE_LIMIT = 10  # per minute per IP on /api/auth/*
+MUTATING = {"POST", "PATCH", "PUT", "DELETE"}
+
+
+async def _security_middleware(request: Request, call_next) -> Response:
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if not request.url.path.startswith("/gradio"):  # gradio injects inline scripts
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; font-src 'self' data:; connect-src 'self'")
+    return response
+
+
+async def _auth_guard_middleware(request: Request, call_next) -> Response:
+    """Rate limit auth mutations per IP and reject cross-site mutations (§7)."""
+    path = request.url.path
+    if path.startswith("/api/auth") and request.method == "POST":
+        now = time.time()
+        ip = request.client.host if request.client else "?"
+        recent = [t for t in _AUTH_HITS.get(ip, []) if now - t < 60]
+        if len(recent) >= AUTH_RATE_LIMIT:
+            return JSONResponse(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                                content={"detail": "Too many attempts; wait a minute."})
+        recent.append(now)
+        _AUTH_HITS[ip] = recent
+    elif path.startswith("/api") and request.method in MUTATING:
+        origin = request.headers.get("origin")
+        if origin:
+            from urllib.parse import urlsplit
+
+            if urlsplit(origin).netloc != request.headers.get("host"):
+                return JSONResponse(status_code=status.HTTP_403_FORBIDDEN,
+                                    content={"detail": "Cross-origin request rejected"})
+    return await call_next(request)
 
 
 class SPAStaticFiles(StaticFiles):
@@ -54,6 +95,8 @@ def create_api(user_db: UserDB | None = None) -> FastAPI:
     api = FastAPI(title="Kerbal Copilot", docs_url="/api/docs")
 
     api.add_middleware(SessionMiddleware, **session_middleware_kwargs())
+    api.middleware("http")(_auth_guard_middleware)
+    api.middleware("http")(_security_middleware)
 
     # One shared connection for everything that owns user data; routers reach it
     # through request.app.state so tests can inject a temporary database.

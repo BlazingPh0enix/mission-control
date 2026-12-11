@@ -7,7 +7,11 @@
     <script>
       // Apply the stored theme before first paint (full switch lands in phase 6).
       try {
-        if (localStorage.theme === "dark") document.documentElement.classList.add("dark");
+        var t = localStorage.theme;
+        if (t === "dark" || (t !== "light" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.classList.add("dark");
+        }
       } catch {}
     </script>
   </head>
