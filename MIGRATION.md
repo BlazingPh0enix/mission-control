@@ -458,7 +458,7 @@ requirements, not suggestions, and each maps to a concrete implementation:
 | ✅ 5 | ShipViewer (R3F parametric) wired to build JSON | geometry contract §3.5 |
 | ✅ 6 | Theme switch (§4.5) + motion pass (§4.6) + security hardening sign-off (§7 checklist) | light/dark/system; `prefers-reduced-motion`; §7 items ticked |
 | ⬜ 7 | Docker + CI + README updates; deploy to the Space | Turso required there |
-| ⬜ 8 | Delete Gradio (`app.py`, `ui/`, gradio dep, `/gradio` mount); final sweep | after parity is confirmed |
+| ⬜ 8 | Delete Gradio (`app.py`, `ui/`, gradio dep, `/gradio` mount); final sweep | **on hold** — user wants to keep the Gradio UI alongside the SPA |
 
 Quota note: the daily budget counts against the **shared OpenRouter key** (one key =
 one 50/day free cap), so the counter is global rather than per user — §7.7's per-user

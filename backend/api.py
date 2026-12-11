@@ -1,4 +1,4 @@
-"""Kerbal Copilot API + SPA host (phase 1 of MIGRATION.md).
+"""Kerbal Copilot API + SPA host.
 
 Serves the /api surface, the built React SPA from frontend/dist, and mounts the
 existing Gradio UI at /gradio so the old UI keeps working until the SPA reaches
@@ -21,7 +21,7 @@ from backend.auth import session_middleware_kwargs, session_uid
 from backend.routers import auth, browse, builds, chats, render
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:  # so the root-level app.py module is importable
+if str(ROOT) not in sys.path:  # so root-level modules are importable
     sys.path.insert(0, str(ROOT))
 
 from kerbal_copilot.config import settings  # noqa: E402
