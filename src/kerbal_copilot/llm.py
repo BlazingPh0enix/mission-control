@@ -190,3 +190,39 @@ def key_info() -> dict:
     )
     resp.raise_for_status()
     return resp.json().get("data", {})
+
+
+def _per_million(pricing: dict, key: str) -> float:
+    """Price per 1M tokens (USD) from an OpenRouter pricing block; 0 when missing."""
+    try:
+        return float(pricing.get(key) or 0) * 1_000_000
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def model_options(limit: int = 30) -> list[tuple[str, str]]:
+    """(label, id) pairs for the UI model picker: tool-capable OpenRouter models,
+    free ones first then cheapest. Prices shown are USD per 1M tokens (in/out)."""
+    try:
+        data = httpx.get(f"{OPENROUTER_URL}/models", timeout=20).json()["data"]
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        log.warning("Model listing failed (%s); offering the default chain only", exc)
+        return [("Auto (default chain)", "auto")]
+    options: list[tuple[float, str, str]] = []
+    for model in data:
+        model_id = model.get("id", "")
+        if not model_id or "tools" not in (model.get("supported_parameters") or []):
+            continue
+        pricing = model.get("pricing") or {}
+        prompt, completion = _per_million(pricing, "prompt"), _per_million(pricing, "completion")
+        if prompt < 0 or completion < 0:  # router endpoints report a sentinel price
+            continue
+        if model_id.endswith(":free"):
+            label = f"{model_id} - free"
+        elif prompt == completion == 0:
+            label = f"{model_id} - $0"
+        else:
+            label = f"{model_id} - ${prompt:.2f} in / ${completion:.2f} out per 1M"
+        options.append((prompt + completion, label, model_id))
+    options.sort(key=lambda entry: (entry[0], entry[2]))
+    return [("Auto (default chain)", "auto")] + [(label, mid) for _, label, mid in options[:limit]]
