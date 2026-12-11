@@ -1,4 +1,10 @@
-"""Render an evaluated build as a standalone SVG stack diagram. No model calls."""
+"""Render an evaluated build as a standalone SVG stack diagram. No model calls.
+
+Draws the rocket from top to bottom: payload first, then stages bottom-up so the
+launch engine sits at the bottom. Each part gets a role-accurate shape (nose cone,
+nozzle, decoupler ring, chute canopy, tank) and a labelled leader line to the right;
+each stage gets a Δv/TWR annotation on the left.
+"""
 import math
 from html import escape
 
@@ -9,19 +15,18 @@ WIDTH = {"size0": 24, "size1": 36, "size1p5": 46, "size2": 56, "size3": 76, "siz
 FILL = {
     "tank": ("#10b981", "#059669"),
     "engine": ("#f97316", "#ea580c"),
+    "command": ("#6366f1", "#4f46e5"),
+    "decoupler": ("#a855f7", "#9333ea"),
+    "parachute": ("#eab308", "#ca8a04"),
     "other": ("#94a3b8", "#64748b"),
 }
-VIEW_W, CX, TOP = 860, 380, 30
-STAGE_X, PART_X = 24, 560  # stage summaries on the left, part names on the right
-LINE_H, MAX_LABEL = 17, 46
-STYLE = (
-    "<style>.t{fill:var(--body-text-color,#1f2937)}.m{fill:var(--body-text-color-subdued,#6b7280)}"
-    ".k{stroke:var(--body-text-color-subdued,#9ca3af)}</style>"
-)
+VIEW_W, CX, TOP = 880, 380, 84  # header band occupies the top
+STAGE_X, PART_X = 24, 620  # stage summaries on the left, part names on the right
+LINE_H, MAX_LABEL = 17, 44
 
 
 def _role(part) -> str:
-    for role in ("command", "engine", "decoupler", "tank"):
+    for role in ("command", "engine", "decoupler", "parachute", "tank"):
         if role in part.roles:
             return role
     return "other"
@@ -30,20 +35,43 @@ def _role(part) -> str:
 def _height(part, role: str) -> float:
     if role == "tank":
         return max(18.0, min(110.0, 3 * math.sqrt(sum(part.resources.values()) or 1)))
-    return {"engine": 18.0, "command": 30.0, "decoupler": 5.0}.get(role, 14.0)
+    return {"engine": 20.0, "command": 30.0, "decoupler": 5.0, "parachute": 14.0}.get(role, 14.0)
 
 
 def _shape(role: str, x: float, y: float, w: float, h: float) -> str:
     fill, stroke = FILL.get(role, FILL["other"])
     style = f'fill="{fill}" fill-opacity="0.22" stroke="{stroke}" stroke-width="1.2"'
-    if role == "engine":
-        pts = (f"{x + w * 0.2:.1f},{y:.1f} {x + w * 0.8:.1f},{y:.1f} "
+    if role == "engine":  # nozzle: throat on top, flared bell below
+        pts = (f"{x + w * 0.30:.1f},{y:.1f} {x + w * 0.70:.1f},{y:.1f} "
                f"{x + w:.1f},{y + h:.1f} {x:.1f},{y + h:.1f}")
-        return f'<polygon points="{pts}" {style}/>'
-    if role == "command":
-        pts = f"{x + w / 2:.1f},{y:.1f} {x + w:.1f},{y + h:.1f} {x:.1f},{y + h:.1f}"
-        return f'<polygon points="{pts}" {style}/>'
-    return f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="2" {style}/>'
+        throat = (f'<rect x="{x + w * 0.38:.1f}" y="{y - 3:.1f}" width="{w * 0.24:.1f}" '
+                  f'height="3" {style}/>')
+        return throat + f'<polygon points="{pts}" {style}/>'
+    if role == "command":  # nose cone
+        pts = (f"{x + w / 2:.1f},{y:.1f} {x + w:.1f},{y + h:.1f} "
+               f"{x:.1f},{y + h:.1f}")
+        return f'<polygon points="{pts}" {style}/>' + \
+            f'<circle cx="{x + w / 2:.1f}" cy="{y + h * 0.62:.1f}" r="{w * 0.09:.1f}" ' \
+            f'fill="{stroke}" fill-opacity="0.5" stroke="none"/>'
+    if role == "parachute":  # canopy over a thin shroud line
+        pts = (f"{x + w * 0.1:.1f},{y + h * 0.55:.1f} {x + w * 0.5:.1f},{y:.1f} "
+               f"{x + w * 0.9:.1f},{y + h * 0.55:.1f}")
+        return (f'<polygon points="{pts}" {style}/>'
+                f'<line x1="{x + w * 0.5:.1f}" y1="{y + h * 0.55:.1f}" '
+                f'x2="{x + w * 0.5:.1f}" y2="{y + h:.1f}" stroke="{stroke}" stroke-width="1"/>')
+    if role == "decoupler":  # thin ring with bolt dots
+        return (f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="1.5" {style}/>'
+                f'<line x1="{x + 3:.1f}" y1="{y + h / 2:.1f}" x2="{x + w - 3:.1f}" '
+                f'y2="{y + h / 2:.1f}" stroke="{stroke}" stroke-width="1" '
+                f'stroke-dasharray="3 3"/>')
+    # tanks and everything else: rounded body, tanks get a fuel band at the bottom
+    body = f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="3" {style}/>'
+    if role == "tank" and h > 12:
+        band = h * 0.22
+        body += (f'<rect x="{x:.1f}" y="{y + h - band:.1f}" width="{w:.1f}" '
+                 f'height="{band:.1f}" rx="2" fill="{fill}" fill-opacity="0.38" '
+                 f'stroke="none"/>')
+    return body
 
 
 def _subtitle(result) -> str:
@@ -73,19 +101,48 @@ def render_svg(build: Build, report: BuildReport | None, db) -> str:
     last_stage_y = -100.0
     last_part_y = -100.0
 
-    def add_stage_label(title: str, subtitle: str, top: float, bottom: float, left: float) -> None:
+    # Header: build name/mission on the left, evaluated totals on the right
+    head_fill, head_stroke = FILL["other"]
+    if report is not None:
+        totals = (f"Δv {report.total_dv_vac:,.0f} m/s · TWR {report.launch_twr:.2f}"
+                  f" · {len(report.stages)} stage"
+                  f"{'s' if len(report.stages) != 1 else ''}")
+    else:
+        totals = "Not evaluated yet"
+    labels.append(
+        f'<text x="{STAGE_X}" y="34" font-size="16" font-weight="700" class="t">'
+        f'{escape(build.name or "Rocket")}</text>'
+        f'<text x="{STAGE_X}" y="54" font-size="12.5" class="m">'
+        f'{escape(build.mission or "")}</text>'
+        f'<text x="{VIEW_W - 20}" y="34" text-anchor="end" font-size="12.5" '
+        f'font-weight="600" class="t">{escape(totals)}</text>'
+        f'<line x1="{STAGE_X}" y1="68" x2="{VIEW_W - 20}" y2="68" '
+        f'stroke="{head_stroke}" stroke-opacity="0.35" stroke-width="1"/>'
+    )
+
+    def add_stage_label(title: str, subtitle: str, top: float, bottom: float,
+                        left: float) -> None:
         nonlocal last_stage_y
         mid = (top + bottom) / 2
         ly = max(mid, last_stage_y + 38)
         last_stage_y = ly
         bx = left - 14
         labels.append(
-            f'<path d="M{bx + 4:.1f} {top:.1f} H{bx:.1f} V{bottom:.1f} H{bx + 4:.1f}" fill="none" '
-            f'class="k" stroke-width="1"/>'
+            f'<path d="M{bx + 4:.1f} {top:.1f} H{bx:.1f} V{bottom:.1f} H{bx + 4:.1f}" '
+            f'fill="none" class="k" stroke-width="1"/>'
             f'<text x="{bx - 8:.1f}" y="{ly - 3:.1f}" text-anchor="end" font-size="14" '
             f'font-weight="600" class="t">{escape(title)}</text>'
             f'<text x="{bx - 8:.1f}" y="{ly + 13:.1f}" text-anchor="end" font-size="12" '
             f'class="m">{escape(subtitle)}</text>'
+        )
+
+    def add_separator(bottom: float) -> None:
+        """Dashed separation line with a small down chevron across the core stack."""
+        labels.append(
+            f'<line x1="{CX - 60:.1f}" y1="{bottom:.1f}" x2="{CX + 60:.1f}" '
+            f'y2="{bottom:.1f}" class="k" stroke-width="1" stroke-dasharray="5 4"/>'
+            f'<path d="M{CX - 5:.1f} {bottom + 2:.1f} L{CX:.1f} {bottom + 7:.1f} '
+            f'L{CX + 5:.1f} {bottom + 2:.1f}" fill="none" class="k" stroke-width="1.2"/>'
         )
 
     def add_part_labels(items: list[tuple[float, float, str]]) -> None:
@@ -100,7 +157,7 @@ def render_svg(build: Build, report: BuildReport | None, db) -> str:
                 f'<text x="{PART_X}" y="{ly + 4:.1f}" font-size="13" class="t">{text}</text>'
             )
 
-    def draw_group(refs, title: str, subtitle: str) -> None:
+    def draw_group(refs, title: str, subtitle: str, first: bool = False) -> None:
         nonlocal y
         stack = [r for r in refs if r.placement == "stack"]
         radial = [r for r in refs if r.placement == "radial"]
@@ -112,11 +169,21 @@ def render_svg(build: Build, report: BuildReport | None, db) -> str:
             role = _role(part)
             w, h = WIDTH.get(part.size or "", 36), _height(part, role)
             block_top = y
-            for _ in range(ref.qty):
+            shown = min(ref.qty, 3)  # stack at most three, larger counts get a badge
+            for _ in range(shown):
                 shapes.append(f"<g><title>{escape(part.title or part.name)} "
                               f"({escape(part.name)})</title>"
                               f"{_shape(role, CX - w / 2, y, w, h)}</g>")
                 y += h + 1
+            if ref.qty > shown:  # count badge on the last drawn copy
+                shapes.append(
+                    f'<rect x="{CX + w / 2 - 14:.1f}" y="{block_top + 2:.1f}" width="16" '
+                    f'height="13" rx="6.5" fill="{FILL.get(role, FILL["other"])[1]}" '
+                    f'fill-opacity="0.85" stroke="none"/>'
+                    f'<text x="{CX + w / 2 - 6:.1f}" y="{block_top + 12:.1f}" '
+                    f'text-anchor="middle" font-size="9.5" font-weight="700" '
+                    f'fill="#fff">×{ref.qty}</text>'
+                )
             items.append(((block_top + y - 1) / 2, CX + w / 2, _part_text(part, ref.qty)))
         ry, edge = top, CX + core_w / 2
         for ref in radial:
@@ -127,6 +194,13 @@ def render_svg(build: Build, report: BuildReport | None, db) -> str:
                 x = CX + side * (core_w / 2 + 4 + w / 2) - w / 2
                 shapes.append(f"<g><title>{escape(part.title or part.name)} "
                               f"({escape(part.name)})</title>{_shape(role, x, ry, w, h)}</g>")
+                # mounting strut from the part to the core
+                strut_x1 = x + (w if side < 0 else 0)
+                shapes.append(
+                    f'<line x1="{strut_x1:.1f}" y1="{ry + h / 2:.1f}" '
+                    f'x2="{CX + side * core_w / 2:.1f}" y2="{ry + h / 2:.1f}" '
+                    f'stroke="{FILL.get(role, FILL["other"])[1]}" stroke-width="1.6"/>'
+                )
             right = CX + core_w / 2 + 4 + w
             items.append((ry + h / 2, right, _part_text(part, ref.qty)))
             ry += h + 1
@@ -134,9 +208,11 @@ def render_svg(build: Build, report: BuildReport | None, db) -> str:
         y = max(y, ry) + 8
         add_part_labels(items)
         add_stage_label(title, subtitle, top, y - 8, CX - (edge - CX))
+        if not first:
+            add_separator(top - 4)
 
     if build.payload:
-        draw_group(build.payload, "Payload", "Not staged")
+        draw_group(build.payload, "Payload", "Not staged", first=True)
 
     stages = build.stages
     merged: set[int] = set()  # booster stages whose radial parts were drawn beside the next stage
@@ -153,21 +229,30 @@ def render_svg(build: Build, report: BuildReport | None, db) -> str:
             if rb and rc:
                 sub = f"{rb.dv_vac:,.0f} + {rc.dv_vac:,.0f} m/s · TWR {rb.twr_start:.2f}"
         if refs:
-            draw_group(refs, title, sub)
+            draw_group(refs, title, sub, first=not build.payload and k == len(stages) - 1)
 
-    height = max(y, last_stage_y + 30, last_part_y + 20) + 40
-    ly = height - 18
+    height = max(y, last_stage_y + 30, last_part_y + 20) + 44
+    ly = height - 20
     legend = "".join(
         f'<rect x="{x}" y="{ly - 10:.0f}" width="12" height="12" rx="3" fill="{f}" '
         f'fill-opacity="0.22" stroke="{s}" stroke-width="1.2"/>'
         f'<text x="{x + 18}" y="{ly:.0f}" font-size="12" class="m">{t}</text>'
         for x, t, (f, s) in ((STAGE_X, "Fuel tanks", FILL["tank"]),
-                             (STAGE_X + 100, "Engines", FILL["engine"]),
-                             (STAGE_X + 190, "Pods, decouplers, other", FILL["other"]))
+                             (STAGE_X + 96, "Engines", FILL["engine"]),
+                             (STAGE_X + 176, "Pods", FILL["command"]),
+                             (STAGE_X + 236, "Decouplers", FILL["decoupler"]),
+                             (STAGE_X + 336, "Chutes", FILL["parachute"]),
+                             (STAGE_X + 406, "Other", FILL["other"]))
     )
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {VIEW_W} {height:.0f}" '
             f'width="100%" font-family="Inter, system-ui, sans-serif">{STYLE}'
             + "".join(shapes) + "".join(labels) + legend + "</svg>")
+
+
+STYLE = (
+    "<style>.t{fill:var(--body-text-color,#1f2937)}.m{fill:var(--body-text-color-subdued,#6b7280)}"
+    ".k{stroke:var(--body-text-color-subdued,#9ca3af)}</style>"
+)
 
 
 def render_state(state: dict | None, db) -> str:
