@@ -17,7 +17,8 @@ COPY pyproject.toml README.md ./
 COPY src/ src/
 COPY backend/ backend/
 COPY knowledge/ knowledge/
-COPY frontend/dist/ frontend/dist/
+# the SPA comes from the node build stage (frontend/dist is gitignored)
+COPY --from=frontend /build/dist frontend/dist/
 RUN uv sync --frozen --no-dev --extra turso
 
 # data lives on a Turso cloud replica (free tier) so restarts keep accounts
