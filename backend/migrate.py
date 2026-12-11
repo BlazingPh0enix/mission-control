@@ -1,7 +1,7 @@
 """One-shot schema migration for the accounts phase (MIGRATION.md, phase 0).
 
 Creates the ``users`` table, adds nullable ``user_id`` columns to the pre-existing
-tables and backfills them to user 1 (the local player whose data predates accounts).
+tables and attributes the pre-account rows to the admin account (from APP_USERNAME).
 Idempotent: safe to run on every boot; takes a file backup before altering anything.
 """
 import secrets
@@ -54,34 +54,64 @@ def migrate(path: Path) -> str:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN user_id INTEGER "
                          "REFERENCES users(id)")
             changes.append(f"added user_id to {table}")
+
+    # The admin account (by username, so its id doesn't matter). Without an
+    # APP_USERNAME there is no login and no owner to attribute legacy rows to.
+    admin_id: int | None = None
+    if settings.app_username:
+        row = conn.execute("SELECT id FROM users WHERE username = ?",
+                           (settings.app_username,)).fetchone()
+        if row:
+            admin_id = row[0]
+            conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (admin_id,))
+        else:
+            if settings.app_password:
+                from pwdlib import PasswordHash
+
+                password_hash = PasswordHash.recommended().hash(settings.app_password)
+            else:  # a hash of a secret nobody knows: nobody can log in until one is set
+                from pwdlib import PasswordHash
+
+                password_hash = PasswordHash.recommended().hash(secrets.token_urlsafe(24))
+            cur = conn.execute("INSERT INTO users (username, password_hash, is_admin) "
+                               "VALUES (?, ?, 1)", (settings.app_username, password_hash))
+            admin_id = cur.lastrowid
+            changes.append(f"created account '{settings.app_username}' as admin")
+
+    # Legacy rows (created before accounts) belong to the admin. Backfill unowned
+    # rows, and re-point rows an earlier assumption assigned to a since-deleted
+    # user id 1 (a throwaway sign-up can briefly have taken it).
     for table in USER_TABLES:
-        if table in existing:
-            stale = conn.execute(
-                f"SELECT COUNT(*) FROM {table} WHERE user_id IS NULL").fetchone()[0]
+        if table not in existing:
+            continue
+        orphaned = conn.execute(f"SELECT COUNT(*) FROM {table} "
+                                "WHERE user_id IS NULL").fetchone()[0]
+        if orphaned and admin_id is not None:
+            conn.execute(f"UPDATE {table} SET user_id = ? WHERE user_id IS NULL",
+                         (admin_id,))
+            changes.append(f"backfilled {orphaned} {table} rows to the admin")
+        if admin_id is not None and admin_id != 1 and \
+                not conn.execute("SELECT 1 FROM users WHERE id = 1").fetchone():
+            stale = conn.execute(f"SELECT COUNT(*) FROM {table} "
+                                 "WHERE user_id = 1").fetchone()[0]
             if stale:
-                conn.execute(f"UPDATE {table} SET user_id = 1 WHERE user_id IS NULL")
-                changes.append(f"backfilled {stale} {table} rows to user 1")
-
-    if not conn.execute("SELECT 1 FROM users WHERE id = 1").fetchone():
-        username = settings.app_username or "local"
-        if settings.app_password:
-            from pwdlib import PasswordHash
-
-            password_hash = PasswordHash.recommended().hash(settings.app_password)
-        else:  # a hash of a secret nobody knows: nobody can log in until one is set
-            from pwdlib import PasswordHash
-
-            password_hash = PasswordHash.recommended().hash(secrets.token_urlsafe(24))
-        conn.execute("INSERT INTO users (id, username, password_hash, is_admin) "
-                     "VALUES (1, ?, ?, 1)", (username, password_hash))
-        changes.append(f"created account '{username}' as user 1 (admin)")
+                conn.execute(f"UPDATE {table} SET user_id = ? WHERE user_id = 1",
+                             (admin_id,))
+                changes.append(f"re-pointed {stale} {table} rows from user 1 to the admin")
     conn.commit()
     conn.close()
     return "; ".join(changes) if changes else "already up to date"
 
 
+def effective_path() -> Path:
+    """The user database file the app will actually open (mirrors UserDB.__init__)."""
+    remote = bool(settings.turso_database_url and settings.turso_auth_token)
+    name = "user-replica.db" if remote else "user.db"
+    return Path(settings.data_dir) / name
+
+
 def main() -> None:
-    path = Path(settings.data_dir) / "user.db"
+    path = effective_path()
     print(f"Migrating {path}: {migrate(path)}")
 
 

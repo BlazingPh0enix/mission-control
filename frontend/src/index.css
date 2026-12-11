@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+/* Design tokens (§4.5 of MIGRATION.md). The theme switch re-uses these. */
+:root {
+  --color-accent: #10b981;
+  --color-accent-strong: #059669;
+}
+
+html.dark {
+  --color-accent: #34d399;
+  --color-accent-strong: #10b981;
+}

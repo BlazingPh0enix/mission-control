@@ -55,6 +55,7 @@ class UserDB:
         # The replica gets its own file: an embedded replica can't reuse a plain SQLite file
         default = "user-replica.db" if self.remote else "user.db"
         target = Path(path) if path else Path(settings.data_dir) / default
+        self.path = target
         target.parent.mkdir(parents=True, exist_ok=True)
         if self.remote:
             self.conn = libsql.connect(str(target), sync_url=settings.turso_database_url,
@@ -153,6 +154,36 @@ class UserDB:
         expires = (_now() + dt.timedelta(hours=ttl_hours)).isoformat()
         self._q("INSERT OR REPLACE INTO http_cache VALUES (?,?,?)", (key, body, expires),
                 write=True)
+
+    # users (accounts) ----------------------------------------------------------------
+    def create_user(self, username: str, email: str | None, password_hash: str,
+                    is_admin: int = 0) -> int:
+        with self._lock:
+            try:
+                rows = self.conn.execute(
+                    "INSERT INTO users (username, email, password_hash, is_admin) "
+                    "VALUES (?,?,?,?) RETURNING id",
+                    (username, email, password_hash, is_admin)).fetchall()
+                self.conn.commit()
+            except sqlite3.IntegrityError as exc:
+                self.conn.rollback()
+                raise ValueError(f"'{username}' is already taken") from exc
+        return rows[0][0]
+
+    @staticmethod
+    def _user_row(row) -> dict:
+        keys = ("id", "username", "email", "password_hash", "is_admin")
+        return dict(zip(keys, row, strict=True))
+
+    def get_user_by_username(self, username: str) -> dict | None:
+        rows = self._q("SELECT id, username, email, password_hash, is_admin FROM users "
+                       "WHERE username = ?", (username,))
+        return self._user_row(rows[0]) if rows else None
+
+    def get_user_by_id(self, user_id: int) -> dict | None:
+        rows = self._q("SELECT id, username, email, password_hash, is_admin FROM users "
+                       "WHERE id = ?", (user_id,))
+        return self._user_row(rows[0]) if rows else None
 
     # backup ------------------------------------------------------------------------------
     def export_json(self) -> dict:

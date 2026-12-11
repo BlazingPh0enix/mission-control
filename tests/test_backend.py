@@ -1,6 +1,7 @@
-"""Phase 0 of MIGRATION.md: schema migration + API skeleton smoke tests."""
+"""Phase 0-1 of MIGRATION.md: schema migration, auth flow + API skeleton tests."""
 import sqlite3
 
+import pytest
 from fastapi.testclient import TestClient
 
 from kerbal_copilot.config import settings
@@ -99,9 +100,100 @@ def test_api_smoke():
     assert client.get("/api/health").json() == {"status": "ok"}
     assert client.get("/api/whoami").json() == {"user": None}
     index = client.get("/")
-    assert index.status_code == 200 and "under construction" in index.text.lower()
+    assert index.status_code == 200 and "Kerbal Copilot" in index.text
+    deep = client.get("/signin")  # SPA history fallback serves the entry point
+    assert deep.status_code == 200 and 'id="root"' in deep.text
+    assert client.get("/assets/missing.js").status_code == 404  # assets still 404
     bare = client.get("/gradio", follow_redirects=False)
     assert bare.status_code == 307 and bare.headers["location"] == "/gradio/"
     gradio_page = client.get("/gradio/")
     assert gradio_page.status_code == 200
     assert "gradio_config" in gradio_page.text
+
+
+@pytest.fixture
+def api_client(tmp_path):
+    """A TestClient around create_api() with a throwaway user database."""
+    from backend.api import create_api
+    from kerbal_copilot.storage.user_db import UserDB
+
+    app = create_api(UserDB(tmp_path / "user.db", remote=False))
+    with TestClient(app) as client:
+        yield client
+
+
+def test_migrate_repoints_legacy_rows_from_a_deleted_user_1(tmp_path):
+    """If a throwaway sign-up briefly took id 1, legacy data moves to the admin."""
+    from backend.migrate import migrate
+
+    path = _fresh_user_db(tmp_path)
+    conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO users (id, username, password_hash) "
+                 "VALUES (1, 'throwaway', 'x')")
+    conn.execute("INSERT INTO messages (role, content) VALUES ('user', 'old note')")
+    conn.execute("UPDATE messages SET user_id = 1")  # as if backfilled earlier
+    conn.commit()
+    conn.close()
+    # the throwaway account is deleted before the migration runs
+    conn = sqlite3.connect(path)
+    conn.execute("DELETE FROM users WHERE username = 'throwaway'")
+    conn.commit()
+    conn.close()
+
+    report = migrate(path)
+    assert "re-pointed" in report
+    with sqlite3.connect(path) as conn:
+        admin_id = conn.execute(
+            "SELECT id FROM users WHERE username = ?", (settings.app_username,)
+        ).fetchone()[0]
+        assert conn.execute("SELECT user_id FROM messages").fetchone()[0] == admin_id
+
+
+def test_signup_login_logout_me_flow(api_client):
+    me = "/api/auth/me"
+    user = api_client.post("/api/auth/signup", json={
+        "username": "testpilot", "email": "pilot@example.com",
+        "password": "correct horse battery"}).json()
+    assert user["username"] == "testpilot" and user["is_admin"] is False
+    assert api_client.get(me).json()["username"] == "testpilot"
+
+    assert api_client.post("/api/auth/logout").json() == {"ok": True}
+    assert api_client.get(me).status_code == 401  # cookie is no longer valid
+
+    assert api_client.post("/api/auth/login", json={
+        "username": "testpilot", "password": "wrong"}).status_code == 401
+    assert api_client.get(me).status_code == 401  # failed login changed nothing
+
+    logged = api_client.post("/api/auth/login", json={
+        "username": "testpilot", "password": "correct horse battery"}).json()
+    assert logged["id"] == user["id"]
+    assert api_client.get(me).json()["username"] == "testpilot"
+
+
+def test_signup_rejects_duplicates_bad_names_and_weak_passwords(api_client):
+    good = {"username": "pilot", "password": "long-enough-password"}
+    assert api_client.post("/api/auth/signup", json=good).status_code == 201
+    assert api_client.post("/api/auth/signup", json=good).status_code == 409
+    assert api_client.post("/api/auth/signup", json={
+        "username": "pilot", "password": "x" * 20}).status_code == 409  # same name
+    assert api_client.post("/api/auth/signup", json={
+        "username": "pilot", "password": "short"}).status_code == 422
+    assert api_client.post("/api/auth/signup", json={
+        "username": "has space", "password": "x" * 20}).status_code == 422
+    assert api_client.post("/api/auth/signup", json={
+        "username": "okname", "email": "not-an-email", "password": "x" * 20}
+    ).status_code == 422
+    # login failures do not reveal whether the account exists
+    assert api_client.post("/api/auth/login", json={
+        "username": "ghost", "password": "whatever"}).status_code == 401
+
+
+def test_unknown_session_user_is_logged_out(api_client):
+    """A session whose uid no longer exists in users is rejected, not leaked."""
+    api_client.post("/api/auth/signup", json={
+        "username": "pilot", "password": "long-enough-password"})
+    conn = sqlite3.connect(api_client.app.state.user_db.path)
+    conn.execute("DELETE FROM users WHERE username = 'pilot'")
+    conn.commit()
+    conn.close()
+    assert api_client.get("/api/auth/me").status_code == 401

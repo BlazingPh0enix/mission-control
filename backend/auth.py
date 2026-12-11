@@ -1,7 +1,7 @@
 """Session handling and the current-user dependency.
 
-Phase 0 only wires the middleware; sign-up/login endpoints that populate
-``request.session["uid"]`` land in phase 1 of MIGRATION.md.
+``request.session["uid"]`` is set by the /api/auth router (sign-up/login);
+`current_user` is the dependency every data route uses for per-user scoping.
 """
 import logging
 import secrets
