@@ -44,7 +44,14 @@ export default function Conversation() {
 
   // sync server state into local messages
   useEffect(() => {
-    if (chat) setMessages(chat.messages);
+    if (chat) {
+      setMessages(chat.messages);
+      const lastBuild = [...chat.messages].reverse()
+        .find((m) => m.role === "assistant" && m.build);
+      if (lastBuild) {
+        setBuild(lastBuild.build as BuildJson, lastBuild.report as ReportJson);
+      }
+    }
   }, [chat]);
   // reset when switching chats
   useEffect(() => {

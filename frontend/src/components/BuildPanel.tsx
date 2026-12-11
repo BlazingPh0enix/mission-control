@@ -2,8 +2,9 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useBuildStore } from "../lib/store";
+import ShipViewer from "./ShipViewer";
 
-type PanelTab = "build" | "saved" | "parts" | "mods" | "profile";
+type PanelTab = "ship" | "build" | "saved" | "parts" | "mods" | "profile";
 
 const ROLES = ["", "engine", "tank", "command", "decoupler", "parachute", "power",
   "antenna", "science", "rcs", "docking", "heat_shield"];
@@ -30,10 +31,10 @@ function Table({ headers, rows }: { headers: string[]; rows: (string | number)[]
 
 /** Right-hand panel: current build, saved builds, parts, mods, profile (phase 4). */
 export default function BuildPanel() {
-  const [tab, setTab] = useState<PanelTab>("build");
+  const [tab, setTab] = useState<PanelTab>("ship");
   const qc = useQueryClient();
 
-  const { build, report, set: setBuild } = useBuildStore();
+  const { build, report, set: setBuild, clear } = useBuildStore();
   const [saveName, setSaveName] = useState("");
   const [partQuery, setPartQuery] = useState("");
   const [role, setRole] = useState("");
@@ -91,8 +92,8 @@ export default function BuildPanel() {
   });
 
   const stages = report?.stages ?? [];
-  const tabs: [PanelTab, string][] = [["build", "Build"], ["saved", "Saved"],
-    ["parts", "Parts"], ["mods", "Mods"], ["profile", "Profile"]];
+  const tabs: [PanelTab, string][] = [["ship", "3D"], ["build", "Stages"],
+    ["saved", "Saved"], ["parts", "Parts"], ["mods", "Mods"], ["profile", "Profile"]];
 
   return (
     <div className="flex h-full w-[24rem] shrink-0 flex-col overflow-y-auto border-l
@@ -113,6 +114,21 @@ export default function BuildPanel() {
           </button>
         ))}
       </div>
+
+      {tab === "ship" && (
+        <div className="space-y-2">
+          <ShipViewer />
+          {build && (
+            <button
+              onClick={clear}
+              className="w-full rounded-lg border border-zinc-300 px-3 py-1.5 text-xs
+                         hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+            >
+              Clear viewer
+            </button>
+          )}
+        </div>
+      )}
 
       {tab === "build" && (
         <div className="space-y-3 text-xs">

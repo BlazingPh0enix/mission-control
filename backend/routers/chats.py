@@ -168,9 +168,9 @@ async def stream_chat(
         try:
             while True:
                 frame = await queue.get()
-                yield frame
                 if frame is _DONE:  # sentinel after the final frame
                     break
+                yield frame
         finally:
             thread_task.cancel()
 

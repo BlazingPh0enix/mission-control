@@ -64,12 +64,8 @@ def create_api(user_db: UserDB | None = None) -> FastAPI:
     api.state.parts_db = PartsDB(ensure_parts_db())
     api.state.kb = KnowledgeBase()
 
-    api.include_router(auth.router, prefix="/api")
-    api.include_router(chats.router, prefix="/api")
-    api.include_router(builds.router, prefix="/api")
-    api.include_router(browse.router, prefix="/api")
-    api.include_router(render.router, prefix="/api")
-
+    # Public meta routes: defined before include_router so FastAPI 0.16x's
+    # _IncludedRouter wrappers never shadow them with router dependencies.
     @api.get("/api/health", tags=["meta"])
     def health() -> dict:
         return {"status": "ok"}
@@ -78,6 +74,12 @@ def create_api(user_db: UserDB | None = None) -> FastAPI:
     def whoami(request: Request) -> dict:
         uid = session_uid(request)
         return {"user": uid}
+
+    api.include_router(auth.router, prefix="/api")
+    api.include_router(chats.router, prefix="/api")
+    api.include_router(builds.router, prefix="/api")
+    api.include_router(browse.router, prefix="/api")
+    api.include_router(render.router, prefix="/api")
 
     # The legacy UI, unchanged, behind its existing login if configured.
     from app import create_demo  # noqa: E402  (root module, needs ROOT on sys.path)
