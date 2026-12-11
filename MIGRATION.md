@@ -67,6 +67,7 @@ frontend/ (React 19 + Vite + TypeScript, built to frontend/dist)
 | `fastapi>=0.129` | API, `app.frontend()` static serving, SSE | `EventSourceResponse` for streaming |
 | `uvicorn[standard]` | ASGI server (replaces `gr.launch()` in prod) | |
 | `pwdlib[argon2]` | password hashing | FastAPI docs' current recommendation |
+| `slowapi` | rate limiting on auth + streaming routes | security §7 |
 | `itsdangerous` | signed session cookies (starlette middleware dep) | |
 | `email-validator` | email field validation on sign-up | |
 
@@ -80,6 +81,7 @@ Removed at the end: `gradio==6.31.0` (and the ZeroGPU placeholder in `app.py`).
 | `@tanstack/react-query` | server-state (chats, builds, parts, profile) with caching + invalidation |
 | `zustand` | light client state (current chat id, streaming buffer) |
 | `@react-three/fiber`, `three`, `@react-three/drei` | parametric ship viewer (OrbitControls, stage highlighting, Html labels) |
+| `motion` | UI animations (`motion/react` — the current Framer Motion; spec §4.6) |
 | `react-markdown` + `remark-gfm` + `shiki` or `highlight.js` | assistant markdown (tables, ```json blocks) |
 | `tailwindcss` v4 + existing `ui/theme.py` palette translated to a Tailwind theme | styling parity with current look |
 | `vite`, `typescript`, `@types/react` | build tooling |
@@ -221,6 +223,9 @@ metres). The viewer renders **this JSON**, so the backend never ships 3D code.
 
 ### 4.1 Chat experience (replaces the single-thread Chatbot)
 
+Full visual spec in **§4.4** (verified against Duck.ai / ChatGPT / HuggingChat),
+theming in **§4.5**, animation specs in **§4.6**. Highlights:
+
 - **Left sidebar**: chat list (title, last activity), new chat button, rename/delete,
   user card (avatar initials, quota) + logout at the bottom.
 - **Main column**: messages with markdown rendering (tables for stage stats survive);
@@ -258,6 +263,73 @@ metres). The viewer renders **this JSON**, so the backend never ships 3D code.
   (EventSource can't POST); a tiny `sse.ts` util feeds callbacks into the store.
 - 401 anywhere → redirect to `/signin` (React Router loader guard).
 
+### 4.4 Chat UI reference (verified live, 2026-12)
+
+The design below is taken from a Playwright walkthrough of real products on the day of
+writing — **Duck.ai** (anonymous), **ChatGPT** (anonymous mode), **HuggingChat** — whose
+screenshots are committed as reference material:
+
+| Reference | File | What it shows |
+|---|---|---|
+| Duck.ai light | `docs/refs/duckai-light.png` | empty state: collapsible sidebar, centered hero + floating composer, model dropdown *inside* the composer, suggestion chips |
+| Duck.ai dark chat | `docs/refs/duckai-dark.png` | in-conversation: right-aligned user bubble with hover copy/edit, assistant replies as plain text (no bubble), sticky composer, elevated dark surfaces |
+| Duck.ai settings | `docs/refs/duckai-settings.png` | modal settings with tab rail (Chats / Appearance / …) |
+| Duck.ai theme switch | `docs/refs/duckai-theme-switch.png` | **Light / Dark / System** tri-state segmented control |
+| ChatGPT anonymous | `docs/refs/chatgpt-anon.png` | same sidebar + empty-state pattern; minimal composer pill |
+
+Patterns all three share (and this app adopts):
+
+1. **Sidebar** (collapsible, remembers state; keyboard shortcut): `New chat` at the top,
+   recent chats grouped by recency, settings/user card pinned to the bottom.
+2. **Empty state**: brand mark + one-line value proposition + the composer centered in
+   the viewport, with 3–4 suggestion chips (`mun landing and return`, `duna flyby`, … —
+   fed from the existing `MISSIONS` list) that fill the composer.
+3. **In-conversation**: the **composer docks to the bottom** (same component as the
+   empty state — it never moves); user messages render as compact right-aligned bubbles
+   with hover actions (copy, edit-resend); **assistant messages render without a
+   bubble** — plain text at comfortable measure — with copy / regenerate actions on
+   hover. Tool status ("Running search_parts…") renders as an inline animated chip
+   above the streaming text, not inside it.
+4. **Model picker lives in the composer** (Duck.ai-style dropdown), not the header.
+5. A quiet **status/trust line** above the composer (quota remaining, e.g.
+   "Requests today: 3 / 45") — Duck.ai's privacy line slot.
+
+### 4.5 Theme system (light / dark / system)
+
+- **Tri-state toggle** (`Light | Dark | System`, Duck.ai pattern) in Settings and in the
+  user menu; `System` follows `prefers-color-scheme` live.
+- Implementation: Tailwind v4 `dark:` variant driven by a `class="dark"` on `<html>`;
+  all colors defined as CSS custom properties (`--color-bg`, `--color-surface`,
+  `--color-text`, `--color-accent`…) so the emerald accent (`#10b981` family) carries
+  over from the current theme for brand continuity.
+- **No-flash**: a 6-line inline script in `index.html` reads
+  `localStorage.theme` before first paint and sets the class; the choice persists in
+  `localStorage` (device-level, like Duck.ai — chat *content* stays server-side).
+- The 3D viewer reads the same variables (scene background, grid color) so switching
+  themes re-skins the canvas without remounting.
+
+### 4.6 Motion & fluid animation
+
+Library: **Motion for React** (`motion` package, `import { motion, AnimatePresence } from
+"motion/react"` — the current name of Framer Motion; hybrid WAAPI engine, spring
+physics). Global rule: **every state change is animated; nothing teleports**. Durations
+150–300 ms, `easeOut` curves, springs for anything spatial, and every animation is
+disabled under `prefers-reduced-motion` (Motion's `useReducedMotion`).
+
+| Element | Animation | Spec |
+|---|---|---|
+| Page/route change | fade + 8 px rise | 200 ms easeOut |
+| Sidebar | width collapse + content fade | spring (`stiffness 300, damping 30`), state persisted |
+| New message | enter: opacity 0→1, y +10→0 | 220 ms easeOut; list stagger ≤ 40 ms |
+| Streaming text | tokens append; caret block blinks; status chip shimmers | CSS keyframes |
+| Tool status chip | enter slide-down; swaps label via `AnimatePresence` crossfade | 150 ms |
+| Panel/tab switch | crossfade + 6 px slide | 180 ms |
+| Dialogs (settings) | backdrop fade + dialog scale 0.96→1 | 180 ms easeOut |
+| Buttons/cards | hover lift 1 px + subtle shadow; `whileTap` scale 0.98 | 120 ms |
+| Theme switch | color transitions via `transition: colors 150 ms` on roots | 150 ms |
+| 3D viewer | camera eases to new build; exploded-view separation is a spring; part hover scale 1.04 | springs via R3F `useSpring`/`animate()` |
+| Toasts/errors | slide-in from top-right, auto-dismiss | 200 ms in / 150 ms out |
+
 ---
 
 ## 5. Deployment (HF Space, Docker SDK)
@@ -279,7 +351,102 @@ metres). The viewer renders **this JSON**, so the backend never ships 3D code.
 
 ---
 
-## 6. Migration plan (phased, each phase = tested + committed)
+## 6. Do we need a "proper" backend database? (free tiers compared)
+
+**Short answer: no paid database — use Turso's free tier as the production database.**
+The app's data (text chats, JSON builds, profile facts) is small and low-write; what
+matters on a Space is *persistence across restarts* (the container filesystem resets)
+and a driver we already have — `storage/user_db.py` speaks libsql/Turso today.
+
+| Option | Free tier (checked 2026-12) | Verdict |
+|---|---|---|
+| SQLite file on the Space | unlimited-ish, but **wiped on every restart/redeploy** | dev only |
+| **Turso** (libSQL cloud) | **100 databases, 5 GB storage, 500M row reads, 10M row writes / month**, no credit card | ✅ **chosen** — zero code change (`TURSO_DATABASE_URL`/`TURSO_AUTH_TOKEN` already wired), embedded-replica pattern: reads hit a local SQLite file, writes sync to the cloud |
+| Neon (Postgres) | ~0.5 GB storage, autosuspend compute | more capacity headroom but needs a new driver/ORM layer; overkill for this write volume |
+| Supabase (Postgres) | ~500 MB DB, projects pause after ~1 week of inactivity | adds auth/RLS we'd partially duplicate; pause behavior is hostile to a low-traffic hobby app |
+
+Consequences:
+- Local development keeps plain SQLite (`data/user.db`) with `TURSO_*` unset.
+- On the Space, Turso is **required** (phase 6): without it every restart logs users out
+  and erases chats.
+- Scale reality check: even a chatty user produces a few KB per turn; 5 GB is millions
+  of messages. The 500M row reads/month cap is the first limit anyone could realistically
+  hit — and that corresponds to ~15 requests/second sustained, far beyond this app.
+- Escape hatch documented for the future: if we ever need server-side full-text search
+  across all users' chats or many concurrent writers, move to Neon/Supabase free tier —
+  the API layer isolates storage behind `UserDB`, so it's a driver swap, not a rewrite.
+- `parts.db` stays out of any SQL database: it remains a file downloaded from the HF
+  dataset repo (read-only, rebuilt by ingest).
+
+---
+
+## 7. Security & privacy (non-negotiables)
+
+The app holds account credentials and private design history. These clauses are
+requirements, not suggestions, and each maps to a concrete implementation:
+
+**Account & session security**
+1. Passwords hashed with **argon2id** (`pwdlib`), never stored or logged in plaintext;
+   dummy-hash comparison on login to keep timing constant and prevent account
+   enumeration (generic "Invalid username or password" for both failure modes).
+2. Sessions are **signed, httpOnly, SameSite=Lax cookies** (Starlette
+   `SessionMiddleware`); `Secure` flag on in production (HTTPS). Session rotated on
+   login; logout destroys server-side state; `SECRET_KEY` is a generated secret in
+   `.env`/Space secrets — never committed, never derived from anything predictable.
+3. Sign-up and login are **rate-limited** per IP (slowapi) to blunt credential
+   stuffing and bulk fake accounts; password minimum 8 chars, username charset
+   validated; email optional but validated if present.
+
+**User-data isolation (no leaks between users)**
+4. **Every** query touching `builds`, `facts`, `messages`, `chats`, `chat_messages`,
+   `usage` is scoped `WHERE user_id = :uid` — enforced in `UserDB` methods, not by
+   callers, so an endpoint *cannot* forget it.
+5. **Ownership checks on every object reference**: loading/saving/deleting a chat or
+   build takes the id from the path **and** verifies it belongs to `current_user`
+   (prevents IDOR — guessing someone else's build id must return 404, not data).
+6. 401 (not 403) for unauthenticated access to any `/api/*` route; no enumeration
+   through error messages ("chat not found" identical whether it doesn't exist or
+   belongs to someone else).
+7. Per-user request budget counters live in the DB (not process memory), so quota
+   can't be reset by a restart or bypassed by parallel sessions.
+
+**Transport & browser-side hardening**
+8. HTTPS enforced by HF Spaces; cookies flagged accordingly; `X-Content-Type-Options`,
+   `X-Frame-Options: DENY`, a `Content-Security-Policy` (self-only scripts/styles,
+   no `unsafe-inline` for JS) set as middleware headers.
+9. **XSS discipline**: React escapes text by default; assistant markdown renders
+   through `react-markdown` with raw HTML **disabled** and links restricted to
+   `http(s)` (the agent quotes external URLs from web tools — they must never become
+   script vectors). The streamed build JSON is never `dangerouslySetInnerHTML`'d.
+10. CORS: the API is same-origin only (Vite dev proxy in development) — no wildcard
+    CORS. Mutating routes additionally check the `Origin` header matches the host
+    (CSRF belt-and-braces on top of SameSite=Lax).
+
+**Secrets & server-side keys**
+11. `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `TAVILY_API_KEY`, `SECRET_KEY`, Turso tokens
+    live only in server env/secrets — **never** shipped to the SPA (no `/api/models`
+    response leaks them; only labels/prices).
+12. `.env` stays gitignored; `.env.example` documents every key without values. The
+    private HF dataset repo holding `parts.db` stays private (part metadata + mod list
+    is the user's install fingerprint).
+
+**Data lifecycle**
+13. **Account deletion** (`DELETE /api/auth/me`): removes the user row, their chats,
+    builds, facts, messages, usage — then the session is destroyed. (Right-to-delete;
+    keeps the DB clean of dead accounts.)
+14. **No sensitive data in logs**: the API logs route + status + latency, never message
+    bodies, emails, or tokens. Chat content is stored because the product needs history;
+    the Settings page gets a "delete this chat" and "delete all chats" action.
+15. Dependency hygiene: `pip-audit` and `npm audit` run in CI; lockfiles committed;
+    Dependabot enabled on the repo.
+
+**Abuse control**
+16. Streaming endpoints count against the per-user daily budget (as today) **and** a
+    per-IP limiter backs the public sign-up page; the Space stays free-tier friendly.
+
+---
+
+## 8. Migration plan (phased, each phase = tested + committed)
 
 | Phase | Deliverable | Notes |
 |---|---|---|
@@ -289,17 +456,19 @@ metres). The viewer renders **this JSON**, so the backend never ships 3D code.
 | 3 | Streaming endpoint + Chat page with sidebar, markdown, status chip | parity check vs Gradio streaming |
 | 4 | Builds / Parts / Mods / Profile endpoints + panels | reuse `ui/tables.py` logic as JSON serializers |
 | 5 | ShipViewer (R3F parametric) wired to build JSON | geometry contract §3.5 |
-| 6 | Docker + CI + README updates; deploy to the Space | Turso required there |
-| 7 | Delete Gradio (`app.py`, `ui/`, gradio dep, `/gradio` mount); final sweep | after parity is confirmed |
+| 6 | Theme switch (§4.5) + motion pass (§4.6) + security hardening sign-off (§7 checklist) | light/dark/system; `prefers-reduced-motion`; §7 items ticked |
+| 7 | Docker + CI + README updates; deploy to the Space | Turso required there |
+| 8 | Delete Gradio (`app.py`, `ui/`, gradio dep, `/gradio` mount); final sweep | after parity is confirmed |
 
-Definition of parity before phase 7: every Gradio feature (chat incl. streaming + model
+Definition of parity before phase 8: every Gradio feature (chat incl. streaming + model
 pinning, build save/load/outcome, parts search, mods table, profile, quota display) has
-a working SPA equivalent and one full streamed design turn is verified in the deployed
-Space.
+a working SPA equivalent; one full streamed design turn is verified in the deployed
+Space; the theme switch works and persists; the §7 security checklist is fully green
+(playwright pass: IDOR probe, cookie flags, CSP headers, rate limits).
 
 ---
 
-## 7. Risks & gotchas
+## 9. Risks & gotchas
 
 - **Blocking agent in async server**: every agent/LLM call is sync — always pump through
   a worker thread (`anyio.to_thread`) or the event loop stalls other users. Keep
@@ -320,7 +489,7 @@ Space.
   they share `data/user.db`; the API mounts Gradio instead (ASGI sub-app) so one process
   owns the SQLite connection.
 
-## 8. What explicitly does NOT change
+## 10. What explicitly does NOT change
 
 The CLI (`kerbal-copilot ingest|pull-data|search|ask|eval`), the parts-database
 pipeline, the agent's tool contract and system prompt, the delta-v maths, the daily
