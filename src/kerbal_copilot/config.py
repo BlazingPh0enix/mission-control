@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     hf_data_repo: str = "TheMaskedOne/kerbal-copilot-data"
     app_username: str | None = None
     app_password: str | None = None
+    # Signs the session cookie for the new SPA backend (openssl rand -hex 32)
+    secret_key: str = ""
+    # Set COOKIE_SECURE=1 behind HTTPS (the Space); local HTTP needs it off
+    cookie_secure: bool = False
     data_dir: Path = ROOT / "data"
     knowledge_dir: Path = ROOT / "knowledge"
 

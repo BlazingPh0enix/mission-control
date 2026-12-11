@@ -99,6 +99,12 @@ def cmd_ask(args) -> None:
     print(agent.quota_text())
 
 
+def cmd_migrate(_args) -> None:
+    from backend.migrate import main as run_migrate
+
+    run_migrate()
+
+
 def cmd_eval(args) -> None:
     from .agent import Agent
 
@@ -147,6 +153,10 @@ def main() -> None:
     ev = sub.add_parser("eval", help="Run agent evals (spends model quota)")
     ev.add_argument("--file", default="tests/evals/basic.json")
     ev.set_defaults(func=cmd_eval)
+
+    mig = sub.add_parser("migrate",
+                         help="Create the accounts schema and backfill (MIGRATION.md phase 0)")
+    mig.set_defaults(func=cmd_migrate)
 
     args = parser.parse_args()
     args.func(args)

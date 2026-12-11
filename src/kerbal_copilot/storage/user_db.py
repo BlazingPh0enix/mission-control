@@ -14,13 +14,22 @@ from ..config import settings
 from ..models import Build, BuildReport
 
 SCHEMA = (
+    # accounts (phase 0 of MIGRATION.md); rows before this get user_id = 1
+    ("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+     "username TEXT UNIQUE NOT NULL, email TEXT UNIQUE, password_hash TEXT NOT NULL, "
+     "is_admin INTEGER NOT NULL DEFAULT 0, "
+     "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     ("CREATE TABLE IF NOT EXISTS builds (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, "
      "mission TEXT, build_json TEXT, report_json TEXT, status TEXT DEFAULT 'draft', "
-     "outcome TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
-    "CREATE TABLE IF NOT EXISTS facts (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)",
+     "outcome TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, "
+     "user_id INTEGER REFERENCES users(id))"),
+    ("CREATE TABLE IF NOT EXISTS facts (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT, "
+     "user_id INTEGER REFERENCES users(id))"),
     ("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT, "
-     "content TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
-    "CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, requests INTEGER)",
+     "content TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, "
+     "user_id INTEGER REFERENCES users(id))"),
+    ("CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, requests INTEGER, "
+     "user_id INTEGER REFERENCES users(id))"),
     "CREATE TABLE IF NOT EXISTS http_cache (key TEXT PRIMARY KEY, body TEXT, expires_at TEXT)",
 )
 log = logging.getLogger(__name__)
@@ -113,7 +122,7 @@ class UserDB:
 
     # facts ---------------------------------------------------------------------
     def set_fact(self, key: str, value: str) -> None:
-        self._q("INSERT OR REPLACE INTO facts VALUES (?,?,?)",
+        self._q("INSERT OR REPLACE INTO facts (key, value, updated_at) VALUES (?,?,?)",
                 (key, value, _now().isoformat()), write=True)
 
     def get_facts(self) -> dict[str, str]:
