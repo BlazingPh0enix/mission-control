@@ -6,6 +6,7 @@ parity. Run locally with:
 
     uv run uvicorn backend.api:app --port 7860
 """
+import os
 import sys
 import time
 from pathlib import Path
@@ -99,7 +100,15 @@ class SPAStaticFiles(StaticFiles):
 
 
 def create_api(user_db: UserDB | None = None) -> FastAPI:
-    api = FastAPI(title="Kerbal Copilot", docs_url="/api/docs")
+    if os.getenv("KC_SPACE_SERVED_BY_GRADIO") == "1":
+        # On the HF Space the gradio launch serves THIS app and appends its own
+        # routes to it — so the app must be gradio's FastAPI subclass, not a
+        # plain FastAPI (launch's ready-check hits gradio's /gradio_api paths).
+        from gradio.routes import App as GradioApp
+
+        api = GradioApp()
+    else:
+        api = FastAPI(title="Kerbal Copilot", docs_url="/api/docs")
 
     api.add_middleware(SessionMiddleware, **session_middleware_kwargs())
     api.middleware("http")(_auth_guard_middleware)
@@ -132,22 +141,26 @@ def create_api(user_db: UserDB | None = None) -> FastAPI:
     api.include_router(browse.router, prefix="/api")
     api.include_router(render.router, prefix="/api")
 
-    # The legacy UI, unchanged, behind its existing login if configured.
-    from app import create_demo  # noqa: E402  (root module, needs ROOT on sys.path)
+    # On the Hugging Face Space the gradio launch itself serves this app (with
+    # gradio's pointer page at /), so the extra mounts would only clash with the
+    # routes gradio injects into it.
+    if os.getenv("KC_SPACE_SERVED_BY_GRADIO") != "1":
+        # The legacy UI, unchanged, behind its existing login if configured.
+        from app import create_demo  # noqa: E402  (root module, needs ROOT on sys.path)
 
-    demo = create_demo()
-    auth_pair = ((settings.app_username, settings.app_password)
-                 if settings.app_username and settings.app_password else None)
-    api.get("/gradio")(
-        lambda: RedirectResponse(url="/gradio/", status_code=status.HTTP_307_TEMPORARY_REDIRECT))
-    gr.mount_gradio_app(api, demo, path="/gradio", theme=make_theme(), css=CSS,
-                        auth=auth_pair)
+        demo = create_demo()
+        auth_pair = ((settings.app_username, settings.app_password)
+                     if settings.app_username and settings.app_password else None)
+        api.get("/gradio")(lambda: RedirectResponse(
+            url="/gradio/", status_code=status.HTTP_307_TEMPORARY_REDIRECT))
+        gr.mount_gradio_app(api, demo, path="/gradio", theme=make_theme(), css=CSS,
+                            auth=auth_pair)
 
-    # The SPA. Registered last so /api/* and /gradio always win; deep links such as
-    # /signin fall back to index.html for client-side routing.
-    dist = ROOT / "frontend" / "dist"
-    if (dist / "index.html").exists():
-        api.mount("/", SPAStaticFiles(directory=dist), name="frontend")
+        # The SPA. Registered last so /api/* and /gradio always win; deep links such as
+        # /signin fall back to index.html for client-side routing.
+        dist = ROOT / "frontend" / "dist"
+        if (dist / "index.html").exists():
+            api.mount("/", SPAStaticFiles(directory=dist), name="frontend")
     return api
 
 
