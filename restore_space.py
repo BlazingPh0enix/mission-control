@@ -1,9 +1,8 @@
 """Restore the gradio ZeroGPU Space (its previous working deployment)."""
-import sys
 import time
+from pathlib import Path
 
 from huggingface_hub import HfApi
-from pathlib import Path
 
 REPO = "TheMaskedOne/kerbal-copilot"
 

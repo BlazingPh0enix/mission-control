@@ -2,9 +2,9 @@
 re-set secrets from .env, and push the app."""
 import sys
 import time
+from pathlib import Path
 
 from huggingface_hub import HfApi
-from pathlib import Path
 
 REPO = "TheMaskedOne/kerbal-copilot"
 

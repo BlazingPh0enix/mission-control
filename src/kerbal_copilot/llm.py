@@ -17,20 +17,22 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
-_clients: dict[str, OpenAI] = {}
+_clients: dict[tuple[str, str], OpenAI] = {}
 _chains: dict[str, tuple[float, list[str]]] = {}
 
 
 def _client(base_url: str, key: str | None) -> OpenAI:
-    if base_url not in _clients:
-        _clients[base_url] = OpenAI(
+    """One client per (url, key) pair — a BYOK key must never reuse the server's."""
+    cache_key = (base_url, key or "")
+    if cache_key not in _clients:
+        _clients[cache_key] = OpenAI(
             base_url=base_url,
             api_key=key or "missing",
             default_headers={"X-Title": "Kerbal Copilot"},
             timeout=90,
             max_retries=0,  # we fail over to the next model instead of retrying the same one
         )
-    return _clients[base_url]
+    return _clients[cache_key]
 
 
 def discover(kind: str = "tools") -> list[str]:
@@ -111,6 +113,8 @@ def _error_text(model: str, exc: Exception) -> str:
 def chat(messages, tools=None, chain=None, usage=None, model=None, api_key: str | None = None,
          max_models: int = 4, **kwargs):
     """One blocking completion. Pinned model (if any) is tried first, then the chain."""
+    if api_key:  # BYOK: quota lives on the user's own OpenRouter key, not our budget
+        usage = None
     candidates = _candidates(model, chain, usage, max_models)
     extra = {"tools": tools} if tools else {}
     errors = []
@@ -152,6 +156,8 @@ def stream(messages, tools=None, chain=None, usage=None, model=None,
     A failure after the first chunk would mean lost text, so that is re-raised
     instead of failing over to the next model.
     """
+    if api_key:  # BYOK: quota lives on the user's own OpenRouter key, not our budget
+        usage = None
     candidates = _candidates(model, chain, usage, max_models)
     extra = {"tools": tools} if tools else {}
     errors = []
