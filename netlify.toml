@@ -8,7 +8,7 @@
 
 [[redirects]]
   from = "/api/*"
-  to = "https://themaskedone-kerbal-copilot.hf.space/api/:splat"
+  to = "https://http--kerbal-copilot-api--yws2rqg2dyx5.code.run/api/:splat"
   status = 200
   force = true
 
