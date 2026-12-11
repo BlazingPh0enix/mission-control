@@ -1,7 +1,12 @@
-# Deploying the React app on Render (free tier)
+# Deploying the React app on Render (free tier) — ALTERNATIVE
 
-HF Spaces cannot host this app for free: the free plan's hardware (ZeroGPU) only
-runs the Gradio SDK, and Docker Spaces need PRO. Render's free web-service tier
+> Production today is **Netlify** (SPA + `/api` proxy, see `netlify.toml`) in front of
+> the **Hugging Face Space** backend (free gradio SDK, `app.py` serving uvicorn) —
+> see the README. This file documents a self-contained alternative on Render.
+
+HF Spaces cannot host this app on their free plan as a Docker container: the free
+plan's hardware (ZeroGPU) only runs the Gradio SDK, and Docker Spaces need PRO. Render's
+free web-service tier
 runs Docker containers with SSE streaming and 512 MB RAM — enough for the
 FastAPI backend and the built SPA. The service sleeps after 15 min of
 inactivity; the first request takes ~50 s to wake up. The database lives on

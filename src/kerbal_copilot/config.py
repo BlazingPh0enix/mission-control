@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     turso_database_url: str | None = None
     turso_auth_token: str | None = None
     hf_token: str | None = None
+
+    # Public HTTPS front door (e.g. https://kerbal-copilot.netlify.app) when the API
+    # is reached through a reverse proxy: its Origin is accepted on mutations.
+    public_origin: str | None = None
     hf_data_repo: str = "TheMaskedOne/kerbal-copilot-data"
     app_username: str | None = None
     app_password: str | None = None

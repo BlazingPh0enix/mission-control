@@ -32,6 +32,11 @@ kerbal-copilot = "kerbal_copilot.cli:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+# The HF Space installs gradio[oauth,mcp], which caps pydantic<=2.12.5; force the
+# same constraint here so the lock and the exported requirements.txt match the Space.
+override-dependencies = ["pydantic==2.12.5"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/kerbal_copilot", "backend"]
 

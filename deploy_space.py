@@ -1,7 +1,11 @@
-"""One-shot: recreate the Space as docker/cpu-basic (ZeroGPU is gradio-only),
-re-set secrets from .env, and push the app."""
+"""Push the full app (FastAPI + SPA + mounted gradio) to the HF Space.
+
+The Space runs the free gradio SDK on ZeroGPU hardware (Docker needs PRO);
+app.py serves uvicorn on port 7860 with the whole stack. Requires
+HF_WRITE_TOKEN in .env. Also sets the secrets the app needs (Turso, session
+signing) — the ones from the legacy deployment are already configured.
+"""
 import sys
-import time
 from pathlib import Path
 
 from huggingface_hub import HfApi
@@ -22,43 +26,40 @@ def env_val(key: str) -> str | None:
 def main() -> None:
     token = env_val("HF_WRITE_TOKEN")
     if not token:
-        sys.exit("HF_WRITE_TOKEN required")
+        sys.exit("HF_WRITE_TOKEN required in .env")
     api = HfApi(token=token)
 
-    print("Deleting the old Space …")
-    api.delete_repo(REPO, repo_type="space")
-    time.sleep(3)
-
-    print("Creating the Space (docker, cpu-basic) …")
-    api.create_repo(REPO, repo_type="space", private=True, space_sdk="docker",
-                    space_hardware="cpu-basic")
-    time.sleep(3)
-
     secrets = {
-        "OPENROUTER_API_KEY": env_val("OPENROUTER_API_KEY"),
         "SECRET_KEY": env_val("SECRET_KEY"),
-        "COOKIE_SECURE": "1",
         "TURSO_DATABASE_URL": env_val("TURSO_DATABASE_URL"),
         "TURSO_AUTH_TOKEN": env_val("TURSO_AUTH_TOKEN"),
-        "HF_TOKEN": env_val("HF_TOKEN"),
-        "HF_DATA_REPO": env_val("HF_DATA_REPO"),
     }
     for name, value in secrets.items():
         if value:
             api.add_space_secret(REPO, name, value)
             print(f"  secret set: {name}")
+    # PUBLIC_ORIGIN must stay in sync with the Netlify site (frontend/public/../netlify.toml)
+    api.add_space_variable(REPO, "COOKIE_SECURE", "1")
+    api.add_space_variable(REPO, "PUBLIC_ORIGIN", "https://kerbal-copilot.netlify.app")
+    print("  variables set: COOKIE_SECURE=1, PUBLIC_ORIGIN")
 
-    print("Uploading app …")
+    if api.space_info(REPO).private:
+        api.update_repo_settings(REPO, private=False, repo_type="space")
+        print("  Space made public (its parts.db source dataset stays private)")
+
+    print("Uploading app to the Space …")
     api.upload_folder(
         folder_path=".",
         repo_id=REPO,
         repo_type="space",
-        commit_message="Deploy: React SPA + FastAPI backend (BYOK, streaming, 3D)",
-        allow_patterns=[".dockerignore", "Dockerfile", "README.md", "pyproject.toml",
+        commit_message="Serve the full app: FastAPI + SPA + mounted gradio on uvicorn",
+        allow_patterns=["app.py", "README.md", "requirements.txt", "pyproject.toml",
                         "uv.lock", "backend/**", "src/**", "knowledge/**",
                         "frontend/dist/**"],
+        delete_patterns=["backend/**", "src/**", "knowledge/**", "frontend/dist/**",
+                         "Dockerfile", ".deploy-marker", "**/__pycache__/**"],
     )
-    print("Deployed — the Space is building: https://huggingface.co/spaces/" + REPO)
+    print(f"Done — the Space is rebuilding: https://huggingface.co/spaces/{REPO}")
 
 
 if __name__ == "__main__":

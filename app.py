@@ -7,11 +7,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src
 import gradio as gr  # noqa: E402
 
 from kerbal_copilot import llm  # noqa: E402
-from kerbal_copilot.config import settings  # noqa: E402
 from kerbal_copilot.models import Build, BuildReport  # noqa: E402
 from kerbal_copilot.tools.diagram import render_state  # noqa: E402
 from kerbal_copilot.ui import tables  # noqa: E402
-from kerbal_copilot.ui.theme import CSS, make_theme  # noqa: E402
 
 try:  # ZeroGPU refuses to start without at least one @spaces.GPU function
     import spaces
@@ -229,13 +227,14 @@ def create_demo() -> gr.Blocks:
 demo = create_demo()
 
 if __name__ == "__main__":
-    auth = None
-    if settings.app_username and settings.app_password:
-        auth = (settings.app_username, settings.app_password)
-    demo.queue(default_concurrency_limit=2).launch(
-        auth=auth,
-        theme=make_theme(),
-        css=CSS,
-        server_name="0.0.0.0",
-        server_port=int(os.getenv("PORT", "7860")),
-    )
+    # Full stack: the FastAPI app (REST + SSE + SPA) with the legacy gradio UI
+    # mounted at /gradio — one process serves everything, which is what the
+    # Hugging Face Space runs. Alias this module as "app" first so backend.api's
+    # "from app import create_demo" reuses this instance instead of re-importing.
+    sys.modules.setdefault("app", sys.modules[__name__])
+    import uvicorn
+
+    from backend.api import app as full_app
+
+    uvicorn.run(full_app, host="0.0.0.0",
+                port=int(os.getenv("PORT", "7860")))

@@ -1,0 +1,14 @@
+# Netlify serves the built SPA from frontend/dist (copied here by Vite) and
+# proxies /api to the FastAPI backend on the Hugging Face Space, so the browser
+# sees a single origin (cookies, SSE streaming and relative fetches all work).
+[[redirects]]
+  from = "/api/*"
+  to = "https://themaskedone-kerbal-copilot.hf.space/api/:splat"
+  status = 200
+  force = true
+
+# Client-side routes: every unknown path renders the SPA entry point.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

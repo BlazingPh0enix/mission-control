@@ -9,6 +9,7 @@ parity. Run locally with:
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import gradio as gr
 from fastapi import FastAPI, Request, Response, status
@@ -46,6 +47,15 @@ async def _security_middleware(request: Request, call_next) -> Response:
     return response
 
 
+def _trusted_hosts(request: Request) -> set[str]:
+    """Hosts whose Origin may mutate /api: this host, the proxy front, and any
+    forwarded host the reverse proxy reports."""
+    hosts = {request.headers.get("host"), request.headers.get("x-forwarded-host")}
+    if settings.public_origin:
+        hosts.add(urlsplit(settings.public_origin).netloc)
+    return {h for h in hosts if h}
+
+
 async def _auth_guard_middleware(request: Request, call_next) -> Response:
     """Rate limit auth mutations per IP and reject cross-site mutations (§7)."""
     path = request.url.path
@@ -60,12 +70,9 @@ async def _auth_guard_middleware(request: Request, call_next) -> Response:
         _AUTH_HITS[ip] = recent
     elif path.startswith("/api") and request.method in MUTATING:
         origin = request.headers.get("origin")
-        if origin:
-            from urllib.parse import urlsplit
-
-            if urlsplit(origin).netloc != request.headers.get("host"):
-                return JSONResponse(status_code=status.HTTP_403_FORBIDDEN,
-                                    content={"detail": "Cross-origin request rejected"})
+        if origin and urlsplit(origin).netloc not in _trusted_hosts(request):
+            return JSONResponse(status_code=status.HTTP_403_FORBIDDEN,
+                                content={"detail": "Cross-origin request rejected"})
     return await call_next(request)
 
 
