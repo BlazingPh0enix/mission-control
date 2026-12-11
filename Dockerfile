@@ -13,7 +13,7 @@ RUN npm run build
 FROM python:3.12-slim
 WORKDIR /app
 RUN pip install --no-cache-dir uv
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md uv.lock ./
 COPY src/ src/
 COPY backend/ backend/
 COPY knowledge/ knowledge/
