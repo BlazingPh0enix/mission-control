@@ -86,36 +86,98 @@ def _attempt(model, messages, extra, kwargs):
     return resp
 
 
-def chat(messages, tools=None, chain=None, usage=None, max_models: int = 4, **kwargs):
+def _candidates(model, chain, usage, max_models: int) -> list[str]:
+    """Pinned model (if any) first, then the fallback chain, trimmed to max_models."""
     if usage is not None and usage.requests_today() >= settings.daily_request_budget:
         # Free quota is spent: go straight to the paid models instead of stopping
-        candidates = []
-    else:
-        candidates = (chain or model_chain())[:max_models]
+        return [model] if model else []
+    base = model_chain() if chain is None else chain
+    rest = [m for m in base if m != model]
+    return ([] if model is None else [model]) + rest[:max_models - (1 if model else 0)]
+
+
+def _error_text(model: str, exc: Exception) -> str:
+    if isinstance(exc, RateLimitError):
+        return f"{model}: rate limited"
+    if isinstance(exc, APIStatusError):
+        if exc.status_code == 402:
+            raise RuntimeError(
+                "OpenRouter returned 402: the credit balance is negative.") from exc
+        return f"{model}: HTTP {exc.status_code}"
+    return f"{model}: {exc}"
+
+
+def chat(messages, tools=None, chain=None, usage=None, model=None, max_models: int = 4, **kwargs):
+    """One blocking completion. Pinned model (if any) is tried first, then the chain."""
+    candidates = _candidates(model, chain, usage, max_models)
     extra = {"tools": tools} if tools else {}
     errors = []
-    for model in candidates + settings.paid_models:
+    for attempt in candidates + settings.paid_models:
         try:
-            resp = _attempt(model, messages, extra, kwargs)
+            resp = _attempt(attempt, messages, extra, kwargs)
             if usage is not None:
                 usage.add_request()
             return resp
-        except RateLimitError:
-            errors.append(f"{model}: rate limited")
-        except APIStatusError as exc:
-            if exc.status_code == 402:
-                raise RuntimeError(
-                    "OpenRouter returned 402: the credit balance is negative."
-                    ) from exc
-            errors.append(f"{model}: HTTP {exc.status_code}")
-        except (APIConnectionError, EmptyReply) as exc:
-            errors.append(str(exc))
+        except (RateLimitError, APIStatusError, APIConnectionError, EmptyReply) as exc:
+            errors.append(_error_text(attempt, exc))
     if settings.groq_api_key:
         log.warning("OpenRouter failed (%s); trying Groq", "; ".join(errors))
         return _client(GROQ_URL, settings.groq_api_key).chat.completions.create(
             model=settings.groq_model, messages=_recent(messages), temperature=0.3, # type: ignore
             max_tokens=min(settings.max_tokens, 2000), **extra, **kwargs,
         ) # type: ignore
+    raise RuntimeError("All models failed: " + "; ".join(errors))
+
+
+def _stream_chunks(model, messages, extra, kwargs):
+    """One streaming completion. Raises before the first yield on most failures."""
+    resp = _client(OPENROUTER_URL, settings.openrouter_api_key).chat.completions.create(
+        model=model, messages=messages, temperature=0.3,
+        max_tokens=settings.max_tokens, stream=True, **extra, **kwargs)
+    it = iter(resp)
+    first = next(it, None)
+    if first is None:
+        raise EmptyReply(f"{model}: empty reply")
+    yield first
+    yield from it
+
+
+def stream(messages, tools=None, chain=None, usage=None, model=None, max_models: int = 4, **kwargs):
+    """Yield OpenAI-style chunks; mirrors chat()'s fallback chain (pinned model first).
+
+    A failure after the first chunk would mean lost text, so that is re-raised
+    instead of failing over to the next model.
+    """
+    candidates = _candidates(model, chain, usage, max_models)
+    extra = {"tools": tools} if tools else {}
+    errors = []
+    for attempt in candidates + settings.paid_models:
+        counted = False
+        try:
+            for chunk in _stream_chunks(attempt, messages, extra, kwargs):
+                if not counted:  # request went through: count it like chat() does
+                    if usage is not None:
+                        usage.add_request()
+                    counted = True
+                yield chunk
+            return
+        except (RateLimitError, APIStatusError, APIConnectionError, EmptyReply) as exc:
+            if counted:
+                raise RuntimeError(f"{attempt}: stream failed mid-way: {exc}") from exc
+            errors.append(_error_text(attempt, exc))
+    if settings.groq_api_key:
+        log.warning("OpenRouter failed (%s); streaming from Groq", "; ".join(errors))
+        resp = _client(GROQ_URL, settings.groq_api_key).chat.completions.create(
+            model=settings.groq_model, messages=_recent(messages), temperature=0.3, # type: ignore
+            max_tokens=min(settings.max_tokens, 2000), stream=True, **extra, **kwargs,
+        ) # type: ignore
+        it = iter(resp)
+        first = next(it, None)
+        if first is None:
+            raise EmptyReply("groq: empty reply")
+        yield first
+        yield from it
+        return
     raise RuntimeError("All models failed: " + "; ".join(errors))
 
 

@@ -127,3 +127,68 @@ def test_json_style_text_call_and_plain_text_untouched(run_with):
     assert plain.text == "Mention <invoke> in prose, no call."
     ghost = run_with([reply('<tool_call>{"name":"nope","arguments":{}}</tool_call>')])
     assert "nope" in ghost.text  # unknown tool names are not executed
+
+
+# --- streaming ----------------------------------------------------------------
+
+
+def chunk(delta):
+    return SimpleNamespace(choices=[SimpleNamespace(delta=delta)])
+
+
+def text_delta(text):
+    return chunk(SimpleNamespace(content=text))
+
+
+def call_delta(index, call_id, name, args):
+    return chunk(SimpleNamespace(tool_calls=[SimpleNamespace(
+        index=index, id=call_id,
+        function=SimpleNamespace(name=name, arguments=args))]))
+
+
+@pytest.fixture
+def stream_with(monkeypatch, parts_db, user_db):
+    """Run one streamed agent turn against a list of scripted chunk lists."""
+    def runner(script, prompt="Design something"):
+        seen = []
+
+        def fake_stream(messages, tools=None, usage=None, **kwargs):
+            seen.append([dict(m) for m in messages])
+            usage.add_request()
+            yield from script.pop(0)
+
+        monkeypatch.setattr(agent_module.llm, "stream", fake_stream)
+        bot = Agent(parts_db, user_db, KnowledgeBase())
+        events = list(bot.stream_run(prompt, []))
+        return SimpleNamespace(events=events, seen=seen, bot=bot)
+    return runner
+
+
+def test_stream_run_tool_call_then_result(stream_with):
+    streamed = stream_with([
+        [call_delta(0, "c1", "evaluate_build", json.dumps({"build": GOOD_BUILD}))],
+        [text_delta("Here's the design: "),
+         text_delta("```json\n" + json.dumps(GOOD_BUILD) + "\n```")],
+    ])
+    kinds = [ev["type"] for ev in streamed.events]
+    assert "status" in kinds and "delta" in kinds
+    assert streamed.events[-1]["type"] == "result"
+    text, build, report = streamed.events[-1]["value"]
+    assert build.name == "Tiny hopper" and report.launch_twr > 1.2
+    assert text.startswith("Here's the design")
+    tool_msg = streamed.seen[1][-1]
+    assert tool_msg["role"] == "tool" and "dv_vac" in tool_msg["content"]
+    assert streamed.bot.user_db.requests_today() == 2
+
+
+def test_stream_run_reports_model_failure(monkeypatch, parts_db, user_db):
+    def broken(*args, **kwargs):
+        raise RuntimeError("All models failed: test")
+        yield  # pragma: no cover - makes this a generator
+
+    monkeypatch.setattr(agent_module.llm, "stream", broken)
+    bot = Agent(parts_db, user_db, KnowledgeBase())
+    events = list(bot.stream_run("hi", []))
+    assert events[-1]["type"] == "result"
+    assert "Something went wrong" in events[-1]["value"][0]
+    assert all(ev["type"] != "delta" for ev in events[:-1])
