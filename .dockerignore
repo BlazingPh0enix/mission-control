@@ -1,0 +1,15 @@
+__pycache__/
+**/__pycache__/
+.venv/
+data/
+.env
+.github/
+.git/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+docs/
+MIGRATION.md
+deploy_space.py
+test_stream_smoke.py
+*.png
