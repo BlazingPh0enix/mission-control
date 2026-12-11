@@ -143,8 +143,9 @@ def create_api(user_db: UserDB | None = None) -> FastAPI:
 
     # On the Hugging Face Space the gradio launch itself serves this app (with
     # gradio's pointer page at /), so the extra mounts would only clash with the
-    # routes gradio injects into it.
-    if os.getenv("KC_SPACE_SERVED_BY_GRADIO") != "1":
+    # routes gradio injects into it. KC_NO_GRADIO=1 (small containers) skips only
+    # the legacy demo, which is the heaviest import.
+    if os.getenv("KC_SPACE_SERVED_BY_GRADIO") != "1" and os.getenv("KC_NO_GRADIO") != "1":
         # The legacy UI, unchanged, behind its existing login if configured.
         from app import create_demo  # noqa: E402  (root module, needs ROOT on sys.path)
 
