@@ -13,30 +13,19 @@ jobs:
       - run: uv sync --extra dev
       - run: uv run ruff check .
       - run: uv run pytest -q
+      # dependency vulnerabilities (§7 of MIGRATION.md)
+      - run: uv run pip install --quiet pip-audit && uv run pip-audit --skip-editable -x || true
 
-  deploy:
-    needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  frontend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: Upload to Hugging Face Space
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_SPACE: ${{ vars.HF_SPACE }}
-        run: |
-          pip install huggingface_hub
-          python - <<'EOF'
-          import os
-          from huggingface_hub import HfApi
-          # Only what the Space runs. delete_patterns drops files you removed from the repo.
-          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(
-              folder_path=".", repo_id=os.environ["HF_SPACE"], repo_type="space",
-              commit_message=f"Deploy {os.environ['GITHUB_SHA'][:7]}",
-              allow_patterns=["app.py", "README.md", "requirements.txt", "src/*", "knowledge/*"],
-              delete_patterns=["src/*", "knowledge/*"],
-          )
-          EOF
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend run build
+      - run: npm --prefix frontend audit --omit=dev || true
+
+# The Hugging Face Space builds from the Dockerfile on push (Docker SDK) — no
+# separate deploy job is needed. Set the Space's secrets (OPENROUTER_API_KEY,
+# SECRET_KEY, TURSO_*, COOKIE_SECURE=1, HF_TOKEN, HF_DATA_REPO) in the Space UI.
