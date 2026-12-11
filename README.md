@@ -3,10 +3,8 @@ title: Kerbal Copilot
 emoji: 🚀
 colorFrom: indigo
 colorTo: gray
-sdk: gradio
-sdk_version: 6.31.0
-python_version: "3.12"
-app_file: app.py
+sdk: docker
+app_port: 7860
 pinned: false
 short_description: AI rocket-build assistant for modded KSP 1.12
 ---
@@ -20,8 +18,16 @@ tech tree, and looks up mod updates. It runs on free OpenRouter models.
 
 ![Kerbal Copilot](docs/screenshot.png)
 
-The block at the top of this file is the Hugging Face Space configuration. Keep it as the
-first thing in the file.
+The block at the top of this file is the Hugging Face Space configuration (Docker SDK).
+The Space builds this Dockerfile and serves the FastAPI backend plus the React SPA on
+port 7860.
+
+## Web app (accounts + streaming)
+
+The React app (`frontend/`) replaces the Gradio UI: open accounts with httpOnly session
+cookies, multi-chat history, SSE-streamed agent turns, and a parametric 3D ship viewer.
+See `MIGRATION.md` for the architecture. The legacy Gradio UI is still mounted at
+`/gradio` until the SPA reaches full parity.
 
 ## What it does
 
@@ -64,25 +70,46 @@ The agent only ever uses parts returned by its tools, and all rocket maths happe
 Python (`tools/delta_v.py`): Tsiolkovsky per stage, asparagus staging via
 `fires_with_next`, per-stage TWR bodies, and a checker that rejects unrealistic designs.
 
-## Setup
+## Web app (accounts + streaming)
 
-Requirements: Python 3.12 and [uv](https://docs.astral.sh/uv/).
+The React app (`frontend/`) replaces the Gradio UI: open accounts with httpOnly session
+cookies, multi-chat history, SSE-streamed agent turns, and a parametric 3D ship viewer.
+See `MIGRATION.md` for the architecture. The legacy Gradio UI is still mounted at
+`/gradio` until the SPA reaches full parity.
+
+### Running locally
 
 ```bash
 uv sync --extra dev
-cp .env.example .env   # then fill in OPENROUTER_API_KEY
+cp .env.example .env   # then fill in OPENROUTER_API_KEY (and SECRET_KEY)
+npm --prefix frontend install
+npm --prefix frontend run build   # emits frontend/dist, served by the backend
+uv run uvicorn backend.api:app --port 7860   # SPA at /, legacy UI at /gradio
 ```
+
+Frontend development: `npm --prefix frontend run dev` starts Vite on :5173 with `/api`
+proxied to :7860.
+
+### Deployment notes
+
+- The Space needs `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` — its filesystem is
+  ephemeral, so accounts and chats live in the Turso free-tier replica (§6 of
+  `MIGRATION.md`).
+- `SECRET_KEY` signs session cookies; `COOKIE_SECURE=1` on the Space (HTTPS).
+- The legacy Gradio UI disappears once SPA parity is confirmed (phase 8).
 
 Secrets go in `.env`. Never commit `.env` or anything from GameData.
 
 | Variable | Required | Purpose |
 |---|---|---|
 | `OPENROUTER_API_KEY` | yes | model access (free models are used first) |
+| `SECRET_KEY` | yes for the web app | signs session cookies (`openssl rand -hex 32`) |
 | `GROQ_API_KEY` | no | backup provider if OpenRouter fails |
 | `TAVILY_API_KEY` | no | enables the web_search / fetch_page tools |
-| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | no | cloud replica of the user database |
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | no (required on the Space) | cloud replica of user data |
 | `HF_TOKEN` / `HF_DATA_REPO` | no | uploading/downloading `parts.db` |
-| `APP_USERNAME` / `APP_PASSWORD` | no | login form for the web app |
+| `APP_USERNAME` / `APP_PASSWORD` | no | seeds the admin account for the legacy UI |
+| `COOKIE_SECURE` | no | set 1 behind HTTPS (the Space) |
 
 ## Commands
 
@@ -94,7 +121,9 @@ All commands run from the repo root.
 | `uv run kerbal-copilot pull-data` | Laptop / Space | Downloads the latest `parts.db` |
 | `uv run kerbal-copilot search "vacuum engine" --role engine` | Anywhere | Searches parts |
 | `uv run kerbal-copilot ask "Design a Mun flyby rocket"` | Anywhere | One agent turn in the terminal |
-| `uv run python app.py` | Anywhere | Runs the web app on http://localhost:7860 |
+| `uv run kerbal-copilot migrate` | Anywhere | Creates the accounts schema and backfills the admin (idempotent) |
+| `uv run python app.py` | Anywhere | Legacy Gradio UI on http://localhost:7860/gradio |
+| `uv run uvicorn backend.api:app --port 7860` | Anywhere | The new web app on http://localhost:7860 |
 | `uv run pytest -q` and `uv run ruff check .` | Anywhere | Tests and lint (CI runs these) |
 
 ### The parts database
@@ -111,15 +140,17 @@ compact search results.
 At startup the app asks OpenRouter for the live list of free models that support tool
 calling, tries up to four of them per turn, then the configured paid models, then Groq
 as a final backup. A daily request budget (default 45, under OpenRouter's 50/day free
-cap) is enforced; after it is spent the app goes straight to the paid models. The model
-picker in the header can pin any specific model for a turn.
+cap) is enforced for the shared key; the model picker in the composer can pin any
+specific model for a turn.
 
 ## Deploy
 
-Pushing to `main` runs the tests, then uploads the app to the Hugging Face Space. The
-GitHub repo needs the `HF_TOKEN` secret and the `HF_SPACE` variable. Only `app.py`,
-`README.md`, `requirements.txt`, `src/` and `knowledge/` are uploaded — the Space pulls
-`parts.db` itself.
+Pushing to `main` runs the tests (ruff + pytest). The Hugging Face Space builds from
+this Dockerfile (Docker SDK): node builds the SPA, uv installs the Python backend, and
+uvicorn serves everything on port 7860. The Space needs the `OPENROUTER_API_KEY`,
+`SECRET_KEY`, `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` (required there — the
+filesystem is ephemeral), `COOKIE_SECURE=1`, `HF_TOKEN`, and `HF_DATA_REPO`
+(`HF_SPACE` no longer applies — the Dockerfile deploys itself).
 
 ## Development
 
