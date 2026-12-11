@@ -13,14 +13,16 @@ def stage_rows(state) -> list[list]:
 
 
 def build_rows(builds) -> list[list]:
+    # None (not "") for missing numbers: "" breaks number-typed Dataframe columns at mount
     return [[b["id"], b["name"], b["mission"],
-             round(b["total_dv"]) if b["total_dv"] else "", b["status"], b["outcome"] or "",
+             round(b["total_dv"]) if b["total_dv"] else None, b["status"], b["outcome"] or "",
              b["created_at"]] for b in builds]
 
 
 def part_rows(parts) -> list[list]:
     return [[p["name"], p["title"], p["mod"], p.get("size") or "", p["mass_t"],
-             p.get("thrust_kn", ""), p.get("isp_vac", ""), p.get("tech") or ""] for p in parts]
+             p.get("thrust_kn") or None, p.get("isp_vac") or None, p.get("tech") or ""]
+            for p in parts]
 
 
 def mod_rows(mods) -> list[list]:

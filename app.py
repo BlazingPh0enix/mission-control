@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src
 
 import gradio as gr  # noqa: E402
 
+from kerbal_copilot import llm  # noqa: E402
 from kerbal_copilot.config import settings  # noqa: E402
 from kerbal_copilot.models import Build, BuildReport  # noqa: E402
 from kerbal_copilot.tools.diagram import render_state  # noqa: E402
@@ -32,25 +33,60 @@ MISSIONS = [
 ROLES = ["", "engine", "tank", "command", "decoupler", "parachute", "power", "antenna",
          "science", "rcs", "docking", "heat_shield"]
 
+# Column plans for the dataframes: percentages keep everything visible at any panel width.
+STAGE_WIDTHS = ["24%", "19%", "19%", "19%", "19%"]
+STAGE_TYPES = ["str", "number", "number", "number", "number"]
+BUILD_WIDTHS = ["6%", "16%", "24%", "11%", "10%", "24%", "9%"]
+BUILD_TYPES = ["number", "str", "str", "number", "str", "str", "str"]
+PART_WIDTHS = ["15%", "25%", "15%", "5%", "10%", "12%", "10%", "8%"]
+PART_TYPES = ["str", "str", "str", "str", "number", "number", "number", "str"]
+MOD_WIDTHS = ["34%", "22%", "26%", "18%"]
+MOD_TYPES = ["str", "str", "str", "str"]
+
 
 def build_app(agent) -> gr.Blocks:
-    def respond(message, history, state):
-        history = history or []
-        if not (message or "").strip():
-            return history, "", state, gr.update(), gr.update(), gr.update(), agent.quota_text()
+    def respond(message, history, state, model):
+        """Streamed turn: chat text and tool status arrive live, the side panel
+        (diagram, summary, stage table) updates when the result is complete."""
+        message = (message or "").strip()
+        if not message:
+            yield (gr.update(), "", state, "", gr.update(), gr.update(), gr.update(),
+                   agent.quota_text())
+            return
+        base = history or []
+        history = base + [{"role": "user", "content": message},
+                          {"role": "assistant", "content": ""}]
+        pinned = model if model and model != "auto" else None
+        yield (history, "", state, "⏳ Thinking…", gr.update(), gr.update(), gr.update(),
+               agent.quota_text())
+        fresh = True  # the next delta starts a new tool round: replace, don't append
         try:
-            reply, build, report = agent.run(message, history)
+            for ev in agent.stream_run(message, base, model=pinned):
+                kind = ev["type"]
+                if kind == "delta":
+                    text = ev["text"]
+                    history[-1]["content"] = (text if fresh
+                                              else (history[-1]["content"] or "") + text)
+                    fresh = False
+                    yield (history, "", state, "", gr.update(), gr.update(), gr.update(),
+                           agent.quota_text())
+                elif kind == "status":
+                    fresh = True  # a tool ran: the following text is a new answer round
+                    yield (history, "", state, f"🛠️ {ev['text']}", gr.update(), gr.update(),
+                           gr.update(), agent.quota_text())
+                elif kind == "result":
+                    text, build, report = ev["value"]
+                    if build is not None:
+                        state = {"build": build.model_dump(),
+                                 "report": report.model_dump() if report else None}
+                    history[-1]["content"] = text
+                    yield (history, "", state, "", render_state(state, agent.db),
+                           tables.summary_md(state), tables.stage_rows(state),
+                           agent.quota_text())
         except Exception as exc:  # show the problem in the chat instead of a red error toast
-            reply, build, report = f"Something went wrong: {exc}", None, None
-        history = history + [
-            {"role": "user", "content": message},
-            {"role": "assistant", "content": reply},
-        ]
-        if build is not None:
-            state = {"build": build.model_dump(),
-                     "report": report.model_dump() if report else None}
-        return (history, "", state, render_state(state, agent.db), tables.summary_md(state),
-                tables.stage_rows(state), agent.quota_text())
+            history[-1]["content"] = f"Something went wrong: {exc}"
+            yield (history, "", state, "", gr.update(), gr.update(), gr.update(),
+                   agent.quota_text())
 
     def save_build(state, name):
         if not state:
@@ -71,9 +107,9 @@ def build_app(agent) -> gr.Blocks:
         return (state, render_state(state, agent.db), tables.summary_md(state),
                 tables.stage_rows(state))
 
-    def save_outcome(build_id, status, outcome):
+    def save_outcome(build_id, flight_status, outcome):
         if build_id is not None:
-            agent.user_db.set_outcome(int(build_id), status, outcome or "")
+            agent.user_db.set_outcome(int(build_id), flight_status, outcome or "")
         return tables.build_rows(agent.user_db.list_builds())
 
     def save_profile(game_mode, unlocked, prefs):
@@ -86,49 +122,69 @@ def build_app(agent) -> gr.Blocks:
         return tables.part_rows(agent.db.search(query or "", role=role or None, limit=25))
 
     facts = agent.user_db.get_facts()
+    model_choices = [("Auto (default chain)", "auto")] + llm.model_options(40)
 
     with gr.Blocks(title="Kerbal Copilot") as demo:
         state = gr.State(None)
-        gr.Markdown("# Kerbal Copilot\nDesign rockets that fit your tech tree, mods and "
-                    "delta-v budget.", elem_id="header")
+        with gr.Row(elem_id="topbar", equal_height=False):
+            gr.Markdown("# 🚀 Kerbal Copilot\n"
+                        "Design rockets that fit your tech tree, mods and delta-v budget.",
+                        elem_id="header")
+            model_dd = gr.Dropdown(model_choices, value="auto", label="Model",
+                                   filterable=True, min_width=420, elem_id="model")
         with gr.Row(equal_height=False):
-            with gr.Column(scale=3):
-                chat = gr.Chatbot(height=560, show_label=False, elem_id="chat")
+            with gr.Column(scale=5, min_width=560):
+                chat = gr.Chatbot(
+                    height=600, show_label=False, elem_id="chat",
+                    placeholder="Describe a mission — the copilot picks parts from your "
+                                "install, stages them and checks the delta-v for you.")
+                note = gr.Markdown("", elem_id="note")
                 with gr.Row():
                     box = gr.Textbox(placeholder="Design a Mun lander for career mode with "
                                                  "mid-tier tech", show_label=False,
                                      container=False, scale=6, elem_id="composer")
-                    send = gr.Button("Send", variant="primary", scale=1, min_width=90)
-                mission = gr.Dropdown(MISSIONS, label="Quick start: pick a mission", value=None)
-                quota = gr.Markdown(agent.quota_text(), elem_id="quota")
-            with gr.Column(scale=2, elem_id="side"):
+                    send = gr.Button("Send", variant="primary", scale=1, min_width=100)
+                with gr.Row():
+                    mission = gr.Dropdown(MISSIONS, label="Quick start: pick a mission",
+                                          value=None, scale=3)
+                    quota = gr.Markdown(agent.quota_text(), elem_id="quota", scale=1)
+            with gr.Column(scale=4, min_width=540, elem_id="side"):
                 with gr.Tab("Current build"):
                     diagram = gr.HTML()
                     summary = gr.Markdown()
-                    stages = gr.Dataframe(headers=tables.STAGE_HEADERS, interactive=False)
+                    stages = gr.Dataframe(headers=tables.STAGE_HEADERS, interactive=False,
+                                          datatype=STAGE_TYPES, column_widths=STAGE_WIDTHS,
+                                          wrap=True, max_height=260)
                     with gr.Row():
                         build_name = gr.Textbox(label="Save as", scale=3)
                         save_btn = gr.Button("Save build", scale=1)
                     save_msg = gr.Markdown()
                 with gr.Tab("Saved builds"):
                     saved = gr.Dataframe(headers=tables.BUILD_HEADERS, interactive=False,
+                                         datatype=BUILD_TYPES, column_widths=BUILD_WIDTHS,
+                                         wrap=True, max_height=300,
                                          value=tables.build_rows(agent.user_db.list_builds()))
                     with gr.Row():
                         build_id = gr.Number(label="Build id", precision=0)
-                        status = gr.Dropdown(["draft", "flown", "retired"], value="flown",
-                                             label="Status")
+                        flight_status = gr.Dropdown(["draft", "flown", "retired"],
+                                                    value="flown", label="Status")
                     outcome = gr.Textbox(label="Outcome notes",
                                          placeholder="Reached Mun orbit with 150 m/s spare")
                     with gr.Row():
                         load_btn = gr.Button("Load into viewer")
                         outcome_btn = gr.Button("Save outcome")
                 with gr.Tab("Parts"):
-                    part_q = gr.Textbox(label="Search parts", placeholder="2.5m vacuum engine")
-                    part_role = gr.Dropdown(ROLES, value="", label="Role")
-                    part_results = gr.Dataframe(headers=tables.PART_HEADERS, interactive=False)
+                    with gr.Row():
+                        part_q = gr.Textbox(label="Search parts", scale=4,
+                                            placeholder="2.5m vacuum engine")
+                        part_role = gr.Dropdown(ROLES, value="", label="Role", scale=2)
+                    part_results = gr.Dataframe(headers=tables.PART_HEADERS, interactive=False,
+                                                datatype=PART_TYPES, column_widths=PART_WIDTHS,
+                                                wrap=True, max_height=440)
                 with gr.Tab("Mods"):
                     gr.Dataframe(headers=tables.MOD_HEADERS, interactive=False,
-                                 value=tables.mod_rows(agent.db.mods()))
+                                 datatype=MOD_TYPES, column_widths=MOD_WIDTHS, wrap=True,
+                                 max_height=440, value=tables.mod_rows(agent.db.mods()))
                 with gr.Tab("Profile"):
                     game_mode = gr.Dropdown(["career", "science", "sandbox"],
                                             value=facts.get("game_mode") or "career",
@@ -140,15 +196,15 @@ def build_app(agent) -> gr.Blocks:
                     profile_btn = gr.Button("Save profile")
                     profile_msg = gr.Markdown()
 
-        outputs = [chat, box, state, diagram, summary, stages, quota]
-        box.submit(respond, [box, chat, state], outputs, api_name="chat")
-        send.click(respond, [box, chat, state], outputs)
+        outputs = [chat, box, state, note, diagram, summary, stages, quota]
+        box.submit(respond, [box, chat, state, model_dd], outputs, api_name="chat")
+        send.click(respond, [box, chat, state, model_dd], outputs)
         mission.change(lambda m: f"Design a rocket for: {m}." if m else "", mission, box)
         save_btn.click(save_build, [state, build_name], [save_msg, saved])
         load_btn.click(load_build, build_id, [state, diagram, summary, stages])
-        outcome_btn.click(save_outcome, [build_id, status, outcome], saved)
+        outcome_btn.click(save_outcome, [build_id, flight_status, outcome], saved)
         part_q.submit(search_parts, [part_q, part_role], part_results)
-        profile_btn.click(save_profile, [game_mode, unlocked, prefs], profile_msg)
+        profile_btn.click(save_profile, [game_mode, unlocked, prefs], [profile_msg])
     return demo
 
 
