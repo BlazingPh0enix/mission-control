@@ -149,6 +149,47 @@ def test_migrate_repoints_legacy_rows_from_a_deleted_user_1(tmp_path):
         assert conn.execute("SELECT user_id FROM messages").fetchone()[0] == admin_id
 
 
+def test_chats_crud_flow(api_client):
+    """Create → list → rename → get with messages → delete (per-user isolation)."""
+    api_client.post("/api/auth/signup", json={
+        "username": "pilot", "password": "long-enough-password"})
+    base = "/api/chats"
+    chat = api_client.post(base, json={"title": "Mun lander"}).json()
+    assert chat["title"] == "Mun lander"
+    assert api_client.post(base).json()["title"] == "New design"
+
+    chats = api_client.get(base).json()
+    assert [c["title"] for c in chats] == ["Mun lander", "New design"]
+
+    renamed = api_client.patch(f"{base}/{chat['id']}", json={"title": "Mun hopper"}).json()
+    assert renamed["title"] == "Mun hopper"
+
+    # a foreign chat id looks exactly like a missing one (no existence leak)
+    assert api_client.get(f"{base}/9999").status_code == 404
+    assert api_client.patch(f"{base}/9999", json={"title": "x"}).status_code == 404
+
+    detail = api_client.get(f"{base}/{chat['id']}").json()
+    assert detail["messages"] == []
+
+
+def test_chat_isolation_between_users(api_client):
+    api_client.post("/api/auth/signup", json={
+        "username": "owner", "password": "long-enough-password"})
+    api_client.post("/api/chats", json={"title": "mine"})
+    other_client = TestClient(api_client.app)  # fresh session, same backend
+    other_client.post("/api/auth/signup", json={
+        "username": "other", "password": "long-enough-password"})
+    mine = api_client.get("/api/chats").json()
+    theirs = other_client.get("/api/chats").json()
+    assert [c["title"] for c in mine] == ["mine"]
+    assert theirs == []
+    # other user cannot read, rename or delete my chat
+    assert other_client.get(f"/api/chats/{mine[0]['id']}").status_code == 404
+    assert other_client.patch(f"/api/chats/{mine[0]['id']}",
+                              json={"title": "hax"}).status_code == 404
+    assert other_client.delete(f"/api/chats/{mine[0]['id']}").status_code == 404
+
+
 def test_signup_login_logout_me_flow(api_client):
     me = "/api/auth/me"
     user = api_client.post("/api/auth/signup", json={

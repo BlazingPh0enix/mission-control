@@ -31,6 +31,16 @@ SCHEMA = (
     ("CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, requests INTEGER, "
      "user_id INTEGER REFERENCES users(id))"),
     "CREATE TABLE IF NOT EXISTS http_cache (key TEXT PRIMARY KEY, body TEXT, expires_at TEXT)",
+    # Multi-chat history (phase 2): chats own their messages; meta holds markers
+    ("CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+     "user_id INTEGER NOT NULL REFERENCES users(id), "
+     "title TEXT NOT NULL DEFAULT 'New design', "
+     "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT)"),
+    ("CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+     "chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, "
+     "role TEXT NOT NULL CHECK (role IN ('user','assistant')), "
+     "content TEXT, build_json TEXT, report_json TEXT)"),
+    "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)",
 )
 log = logging.getLogger(__name__)
 
@@ -184,6 +194,77 @@ class UserDB:
         rows = self._q("SELECT id, username, email, password_hash, is_admin FROM users "
                        "WHERE id = ?", (user_id,))
         return self._user_row(rows[0]) if rows else None
+
+    # chats (multi-chat history, phase 2) ------------------------------------------------
+    def create_chat(self, user_id: int, title: str = "New design") -> int:
+        rows = self._q("INSERT INTO chats (user_id, title) VALUES (?, ?) RETURNING id",
+                       (user_id, title), write=True)
+        return rows[0][0]
+
+    def list_chats(self, user_id: int, limit: int = 200) -> list[dict]:
+        rows = self._q(
+            "SELECT c.id, c.title, c.created_at, c.updated_at, "
+            "(SELECT COUNT(*) FROM chat_messages m WHERE m.chat_id = c.id) "
+            "FROM chats c WHERE c.user_id = ? "
+            "ORDER BY COALESCE(c.updated_at, c.created_at) DESC LIMIT ?",
+            (user_id, limit))
+        keys = ("id", "title", "created_at", "updated_at", "message_count")
+        return [dict(zip(keys, r, strict=True)) for r in rows]
+
+    def get_chat(self, user_id: int, chat_id: int) -> dict | None:
+        rows = self._q("SELECT id, title, created_at, updated_at FROM chats "
+                       "WHERE id = ? AND user_id = ?", (chat_id, user_id))
+        if not rows:
+            return None
+        return {"id": rows[0][0], "title": rows[0][1], "created_at": rows[0][2],
+                "updated_at": rows[0][3]}
+
+    def rename_chat(self, user_id: int, chat_id: int, title: str) -> None:
+        self._q("UPDATE chats SET title = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (title, _now().isoformat(), chat_id, user_id), write=True)
+
+    def delete_chat(self, user_id: int, chat_id: int) -> None:
+        if not self.get_chat(user_id, chat_id):  # raises for other users' chats
+            raise KeyError(f"No chat with id {chat_id}")
+        self._q("DELETE FROM chat_messages WHERE chat_id = ?", (chat_id,), write=True)
+        self._q("DELETE FROM chats WHERE id = ? AND user_id = ?", (chat_id, user_id),
+                write=True)
+
+    def chat_messages(self, user_id: int, chat_id: int) -> list[dict]:
+        """Full message list for one chat (ownership checked via get_chat)."""
+        if not self.get_chat(user_id, chat_id):
+            raise KeyError(f"No chat with id {chat_id}")
+        rows = self._q("SELECT role, content, build_json, report_json FROM chat_messages "
+                       "WHERE chat_id = ? ORDER BY id", (chat_id,))
+        out = []
+        for role, content, build_json, report_json in rows:
+            out.append({
+                "role": role, "content": content or "",
+                "build": json.loads(build_json) if build_json else None,
+                "report": json.loads(report_json) if report_json else None,
+            })
+        return out
+
+    def add_chat_message(self, user_id: int, chat_id: int, role: str, content: str,
+                         build: dict | None = None, report: dict | None = None) -> int:
+        if not self.get_chat(user_id, chat_id):
+            raise KeyError(f"No chat with id {chat_id}")
+        rows = self._q(
+            "INSERT INTO chat_messages (chat_id, role, content, build_json, report_json) "
+            "VALUES (?,?,?,?,?) RETURNING id",
+            (chat_id, role, content,
+             json.dumps(build) if build else None,
+             json.dumps(report) if report else None), write=True)
+        self._q("UPDATE chats SET updated_at = ? WHERE id = ?",
+                (_now().isoformat(), chat_id), write=True)
+        return rows[0][0]
+
+    def agent_history(self, user_id: int, chat_id: int, keep: int = 20) -> list[dict]:
+        """The chat's recent turns as role/content dicts for the agent prompt."""
+        rows = self._q("SELECT role, content FROM chat_messages WHERE chat_id = ? "
+                       "AND content IS NOT NULL AND content != '' "
+                       "ORDER BY id DESC LIMIT ?", (chat_id, keep))
+        return [{"role": role, "content": content} for role, content in reversed(rows)]
 
     # backup ------------------------------------------------------------------------------
     def export_json(self) -> dict:

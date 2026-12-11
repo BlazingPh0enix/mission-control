@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from "react-router";
 import { RequireAuth } from "./components/RequireAuth";
-import Chat from "./pages/Chat";
+import ChatLayout from "./components/ChatLayout";
+import ChatEmpty from "./pages/ChatEmpty";
+import Conversation from "./pages/Conversation";
 import SignIn from "./pages/SignIn";
 import SignUp from "./pages/SignUp";
 import { useMe } from "./lib/auth";
@@ -23,10 +25,13 @@ export default function App() {
         path="/chat"
         element={
           <RequireAuth>
-            <Chat />
+            <ChatLayout />
           </RequireAuth>
         }
-      />
+      >
+        <Route index element={<ChatEmpty />} />
+        <Route path=":chatId" element={<Conversation />} />
+      </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

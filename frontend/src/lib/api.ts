@@ -12,7 +12,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: "same-origin",
     ...init,
-    headers: init?.body ? { "Content-Type": "application/json", ...init?.headers } : init?.headers,
+    headers: init?.body
+      ? { "Content-Type": "application/json", ...init?.headers }
+      : init?.headers,
   });
   if (!res.ok) {
     let message = res.statusText;
@@ -38,6 +40,22 @@ export const api = {
       method: "POST",
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
+  patch: <T>(path: string, body: unknown) =>
+    request<T>(path, { method: "PATCH", body: JSON.stringify(body) }),
+  delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };
 
 export type Me = { id: number; username: string; email: string | null; is_admin: boolean };
+export type ChatSummary = {
+  id: number;
+  title: string;
+  updated_at: string | null;
+  message_count: number;
+};
+export type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+  build: Record<string, unknown> | null;
+  report: Record<string, unknown> | null;
+};
+export type ChatDetail = ChatSummary & { messages: ChatMessage[] };
