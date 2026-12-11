@@ -18,7 +18,7 @@ COPY src/ src/
 COPY backend/ backend/
 COPY knowledge/ knowledge/
 COPY frontend/dist/ frontend/dist/
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev --extra turso
 
 # data lives on a Turso cloud replica (free tier) so restarts keep accounts
 ENV DATA_DIR=/tmp/data
