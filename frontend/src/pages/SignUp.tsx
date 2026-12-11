@@ -24,7 +24,7 @@ export default function SignUp() {
         password,
       });
       setMe(me);
-      navigate("/chat");
+      navigate("/settings");  // BYOK: new users connect their OpenRouter key first
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong");
     } finally {

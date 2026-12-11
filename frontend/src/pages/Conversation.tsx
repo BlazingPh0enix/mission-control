@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, type ChatDetail, type ChatMessage } from "../lib/api";
+import { api, ApiError, type ChatDetail, type ChatMessage } from "../lib/api";
 import { useBuildStore, type BuildJson, type ReportJson } from "../lib/store";
 import { streamChat, type StreamResult } from "../lib/stream";
 
@@ -45,6 +45,7 @@ export default function Conversation() {
   const { chatId } = useParams();
   const id = Number(chatId);
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const setBuild = useBuildStore((s) => s.set);
 
@@ -131,6 +132,11 @@ export default function Conversation() {
         onError: (message_) => setError(message_),
       });
     } catch (err) {
+      // 402 = BYOK: no OpenRouter key on this account → send them to /settings
+      if ((err as ApiError).status === 402) {
+        navigate("/settings");
+        return;
+      }
       setError((err as Error).message);
     } finally {
       streaming.current = false;

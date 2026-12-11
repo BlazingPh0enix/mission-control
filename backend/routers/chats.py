@@ -114,6 +114,15 @@ async def stream_chat(
     """
     user_db = request.app.state.user_db
     chat_id = chat["id"]
+
+    # BYOK (§7.11): users must bring their own OpenRouter key. The seeded admin
+    # account keeps access to the server key from .env.
+    user = user_db.get_user_by_id(uid)
+    api_key = (user_db.decrypt_openrouter_key(user["openrouter_key_enc"])
+               if user and user.get("openrouter_key_enc") else None)
+    if api_key is None and not (user and user.get("is_admin")):
+        raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, "BYOK required")
+
     history = user_db.agent_history(uid, chat_id)  # before the new user message
     message = body.message.strip()
     auto_title = message[:48]
@@ -121,7 +130,7 @@ async def stream_chat(
 
     def run_turn():
         agent = Agent(request.app.state.parts_db, user_db, request.app.state.kb,
-                      user_id=uid)  # scoped: facts/builds/tech belong to this caller
+                      user_id=uid, api_key=api_key)
         if chat["title"] == "New design" and auto_title:
             user_db.rename_chat(uid, chat_id, auto_title)
         user_db.add_chat_message(uid, chat_id, "user", message)
@@ -145,6 +154,7 @@ async def stream_chat(
     async def event_gen():
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
+        _DONE = object()  # sentinel: the worker has drained the agent generator
 
         def worker():
             try:

@@ -59,7 +59,7 @@ export default function SignIn() {
     try {
       const me = await api.post<Me>("/api/auth/login", { username, password });
       setMe(me);
-      navigate("/chat");
+      navigate(me.has_openrouter_key ? "/chat" : "/settings");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong");
     } finally {

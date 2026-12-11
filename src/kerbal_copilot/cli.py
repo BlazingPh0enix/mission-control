@@ -125,6 +125,39 @@ def cmd_eval(args) -> None:
     sys.exit(1 if failed else 0)
 
 
+def cmd_deploy(args) -> None:
+    """Create the private HF Space (Docker SDK) and push the app to it."""
+    from huggingface_hub import HfApi
+
+    if not settings.hf_token:
+        sys.exit("HF_TOKEN is required to deploy")
+    repo_id = args.repo or "TheMaskedOne/kerbal-copilot"
+    api = HfApi(token=settings.hf_token)
+    api.create_repo(repo_id, repo_type="space", private=True,
+                    space_sdk="docker", space_hardware=args.hardware or "cpu-basic",
+                    exist_ok=True)
+    print(f"Uploading app to Space {repo_id} …")
+    api.upload_folder(
+        folder_path=".",
+        repo_id=repo_id,
+        repo_type="space",
+        commit_message=f"Deploy {args.commit if args.commit else 'latest'}",
+        allow_patterns=["Dockerfile", "README.md", "pyproject.toml", "uv.lock",
+                        "backend/**", "src/**", "knowledge/**", "frontend/dist/**",
+                        "requirements.txt"],
+        delete_patterns=["backend/**", "src/**", "knowledge/**", "frontend/dist/**"],
+    )
+    print(f"Space {repo_id} is building — set its secrets in the Space settings UI:")
+    for name, note in (("OPENROUTER_API_KEY", "optional server fallback key"),
+                       ("SECRET_KEY", "session signing (required)"),
+                       ("COOKIE_SECURE", "set to 1 (HTTPS)"),
+                       ("TURSO_DATABASE_URL", "required — Space disk is ephemeral"),
+                       ("TURSO_AUTH_TOKEN", "required with the URL"),
+                       ("HF_TOKEN", "read token for parts.db download"),
+                       ("HF_DATA_REPO", "private dataset id")):
+        print(f"  {name}: {note}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="kerbal-copilot")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -153,6 +186,12 @@ def main() -> None:
     ev = sub.add_parser("eval", help="Run agent evals (spends model quota)")
     ev.add_argument("--file", default="tests/evals/basic.json")
     ev.set_defaults(func=cmd_eval)
+
+    deploy = sub.add_parser("deploy", help="Create/push the private HF Space (Docker SDK)")
+    deploy.add_argument("--repo", help="Space repo id (default TheMaskedOne/kerbal-copilot)")
+    deploy.add_argument("--hardware", help="Space hardware tier (default cpu-basic)")
+    deploy.add_argument("--commit", help="Commit message for the Space")
+    deploy.set_defaults(func=cmd_deploy)
 
     mig = sub.add_parser("migrate",
                          help="Create the accounts schema and backfill (MIGRATION.md phase 0)")

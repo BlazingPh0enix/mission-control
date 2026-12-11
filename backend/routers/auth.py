@@ -35,6 +35,7 @@ class UserOut(BaseModel):
     username: str
     email: str | None
     is_admin: bool
+    has_openrouter_key: bool = False
 
 
 def _db(request: Request):
@@ -54,7 +55,7 @@ def signup(body: SignupIn, request: Request) -> UserOut:
     request.session.clear()  # rotate: a fresh session id for the new account
     request.session["uid"] = uid
     return UserOut(id=uid, username=body.username.strip(), email=body.email,
-                   is_admin=False)
+                   is_admin=False, has_openrouter_key=False)
 
 
 @router.post("/login")
@@ -68,7 +69,8 @@ def login(body: LoginIn, request: Request) -> UserOut:
     request.session.clear()
     request.session["uid"] = user["id"]
     return UserOut(id=user["id"], username=user["username"], email=user["email"],
-                   is_admin=bool(user["is_admin"]))
+                   is_admin=bool(user["is_admin"]),
+                   has_openrouter_key=bool(user.get("openrouter_key_enc")))
 
 
 @router.post("/logout")
@@ -84,4 +86,5 @@ def me(request: Request, uid: int = Depends(current_user)) -> UserOut:
         request.session.clear()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     return UserOut(id=user["id"], username=user["username"], email=user["email"],
-                   is_admin=bool(user["is_admin"]))
+                   is_admin=bool(user["is_admin"]),
+                   has_openrouter_key=bool(user.get("openrouter_key_enc")))

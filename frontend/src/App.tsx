@@ -1,8 +1,10 @@
 import { Navigate, Route, Routes } from "react-router";
 import { RequireAuth } from "./components/RequireAuth";
+import { RequireKey } from "./components/RequireKey";
 import ChatLayout from "./components/ChatLayout";
 import ChatEmpty from "./pages/ChatEmpty";
 import Conversation from "./pages/Conversation";
+import Keys from "./pages/Keys";
 import SignIn from "./pages/SignIn";
 import SignUp from "./pages/SignUp";
 import { useMe } from "./lib/auth";
@@ -12,7 +14,8 @@ function Home() {
   if (isLoading) {
     return <div className="grid min-h-dvh place-items-center text-zinc-400">Loading…</div>;
   }
-  return <Navigate to={me ? "/chat" : "/signin"} replace />;
+  if (!me) return <Navigate to="/signin" replace />;
+  return <Navigate to={me.has_openrouter_key ? "/chat" : "/settings"} replace />;
 }
 
 export default function App() {
@@ -21,11 +24,14 @@ export default function App() {
       <Route path="/" element={<Home />} />
       <Route path="/signin" element={<SignIn />} />
       <Route path="/signup" element={<SignUp />} />
+      <Route path="/settings" element={<Keys />} />
       <Route
         path="/chat"
         element={
           <RequireAuth>
-            <ChatLayout />
+            <RequireKey>
+              <ChatLayout />
+            </RequireKey>
           </RequireAuth>
         }
       >

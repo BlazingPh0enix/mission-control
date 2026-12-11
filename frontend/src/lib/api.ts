@@ -47,7 +47,8 @@ export const api = {
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };
 
-export type Me = { id: number; username: string; email: string | null; is_admin: boolean };
+export type Me = { id: number; username: string; email: string | null;
+                   is_admin: boolean; has_openrouter_key: boolean };
 export type ChatSummary = {
   id: number;
   title: string;

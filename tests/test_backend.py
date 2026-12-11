@@ -224,6 +224,52 @@ def test_profile_roundtrip(api_client):
     assert saved["unlocked_tech"] == "basicRocketry,generalRocketry"
 
 
+def test_byok_flow(api_client, monkeypatch):
+    """New users must add their own OpenRouter key before chatting (BYOK)."""
+    import backend.routers.keys as keys_module
+
+    def fake_key_info(api_key=None):
+        assert api_key.startswith("sk-or-v1-")
+        return {"usage": 0.5, "limit": None, "is_free_tier": True}
+
+    monkeypatch.setattr(keys_module, "key_info", fake_key_info)
+
+    user = api_client.post("/api/auth/signup", json={
+        "username": "byokuser", "password": "long-enough-password"}).json()
+    assert user["has_openrouter_key"] is False
+
+    chat = api_client.post("/api/chats", json={}).json()
+    stream = api_client.post(f"/api/chats/{chat['id']}/stream",
+                             json={"message": "hi"})
+    assert stream.status_code == 402  # BYOK enforced before any model call
+
+    # saving an invalid key is rejected (OpenRouter check runs first); a short key
+    # never even reaches that check
+    def reject(api_key=None):
+        raise RuntimeError("bad key")
+
+    monkeypatch.setattr(keys_module, "key_info", reject)
+    assert api_client.put("/api/keys/openrouter", json={
+        "api_key": "sk-or-v1-bad-but-long-enough-to-pass-validation"}).status_code == 400
+    assert api_client.put("/api/keys/openrouter", json={
+        "api_key": "sk-or-v1-short"}).status_code == 422
+
+    # saving a valid key stores it encrypted and flips the account flag
+    monkeypatch.setattr(keys_module, "key_info", fake_key_info)
+    saved = api_client.put("/api/keys/openrouter", json={
+        "api_key": "sk-or-v1-abcdef1234567890"}).json()
+    assert saved["has_key"] is True and "info" in saved
+    assert api_client.get("/api/auth/me").json()["has_openrouter_key"] is True
+
+    status = api_client.get("/api/keys/openrouter").json()
+    assert status["has_key"] is True
+    assert status["masked"] == "sk-or-v1…7890"  # masked, and never the raw key
+    assert "openrouter_key_enc" not in status  # never leak the raw or encrypted key
+
+    assert api_client.delete("/api/keys/openrouter").json() == {"has_key": False}
+    assert api_client.get("/api/auth/me").json()["has_openrouter_key"] is False
+
+
 def test_signup_login_logout_me_flow(api_client):
     me = "/api/auth/me"
     user = api_client.post("/api/auth/signup", json={

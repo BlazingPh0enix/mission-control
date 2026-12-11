@@ -89,9 +89,10 @@ def _scan_stream(chunks):
 
 class Agent:
     def __init__(self, db: PartsDB, user_db: UserDB, kb: KnowledgeBase,
-                 user_id: int | None = None):
+                 user_id: int | None = None, api_key: str | None = None):
         self.db, self.user_db, self.kb = db, user_db, kb
         self.user_id = user_id  # scope facts/builds/tools to one account (None = legacy)
+        self.api_key = api_key  # BYOK: the caller's own OpenRouter key (None = server key)
         self.last_budget: float | None = None
         self.schemas = tool_schemas(web_enabled=bool(settings.tavily_api_key))
         self.tools = make_tools(self, user_id)
@@ -129,7 +130,7 @@ class Agent:
     def _loop(self, messages: list[dict], steps: int, model=None) -> str:
         for _ in range(steps):
             msg = llm.chat(messages, tools=self.schemas, usage=self.user_db,
-                           model=model).choices[0].message
+                           model=model, api_key=self.api_key).choices[0].message
             tool_calls, content = msg.tool_calls, msg.content or ""
             if not tool_calls:  # some free models write the call as text instead
                 tool_calls, content = recover_tool_calls(content, self.schemas)
@@ -146,6 +147,7 @@ class Agent:
         final = llm.chat(
             messages + [{"role": "user", "content": "Give your final answer now."}],
             tools=self.schemas, tool_choice="none", usage=self.user_db, model=model,
+            api_key=self.api_key,
         ).choices[0].message
         return recover_tool_calls(final.content, self.schemas)[1]  # drop any call markup
 
@@ -154,7 +156,8 @@ class Agent:
         ends with {'type': 'final', 'text': full_reply} (for stream_run, not the UI)."""
         for _ in range(steps):
             content, tool_calls = yield from _scan_stream(llm.stream(
-                messages, tools=self.schemas, usage=self.user_db, model=model))
+                messages, tools=self.schemas, usage=self.user_db, model=model,
+                api_key=self.api_key))
             if not tool_calls:  # some free models write the call as text instead
                 tool_calls, content = recover_tool_calls(content, self.schemas)
             if not tool_calls:
@@ -171,7 +174,8 @@ class Agent:
                 messages.append({"role": "tool", "tool_call_id": tc.id, "content": self._call(tc)})
         content, _ = yield from _scan_stream(llm.stream(
             messages + [{"role": "user", "content": "Give your final answer now."}],
-            tools=self.schemas, tool_choice="none", usage=self.user_db, model=model))
+            tools=self.schemas, tool_choice="none", usage=self.user_db, model=model,
+            api_key=self.api_key))
         content = recover_tool_calls(content, self.schemas)[1]  # drop any call markup
         messages.append({"role": "assistant", "content": content})
         yield {"type": "final", "text": content}

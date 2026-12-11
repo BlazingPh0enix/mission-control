@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useNavigate } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMe, useSetMe } from "../lib/auth";
 import { api, type ChatSummary } from "../lib/api";
@@ -137,6 +137,14 @@ export default function ChatLayout() {
           </span>
           <div className="flex items-center gap-2">
             <ThemeToggle />
+            <Link
+              to="/settings"
+              className="rounded-lg border border-zinc-300 px-2 py-1 text-xs
+                         hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              title="Connect your OpenRouter key"
+            >
+              🔑 Keys
+            </Link>
             <button
               onClick={logout}
               className="rounded-lg border border-zinc-300 px-2 py-1 text-xs

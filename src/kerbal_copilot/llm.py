@@ -75,8 +75,9 @@ def _recent(messages: list[dict], users: int = 2) -> list[dict]:
 class EmptyReply(RuntimeError):
     pass
 
-def _attempt(model, messages, extra, kwargs):
-    resp = _client(OPENROUTER_URL, settings.openrouter_api_key).chat.completions.create(
+def _attempt(model, messages, extra, kwargs, api_key: str | None = None):
+    resp = _client(OPENROUTER_URL, api_key or settings.openrouter_api_key) \
+        .chat.completions.create(
         model=model, messages=messages, temperature=0.3,
         max_tokens=settings.max_tokens, **extra, **kwargs,
     )
@@ -107,14 +108,15 @@ def _error_text(model: str, exc: Exception) -> str:
     return f"{model}: {exc}"
 
 
-def chat(messages, tools=None, chain=None, usage=None, model=None, max_models: int = 4, **kwargs):
+def chat(messages, tools=None, chain=None, usage=None, model=None, api_key: str | None = None,
+         max_models: int = 4, **kwargs):
     """One blocking completion. Pinned model (if any) is tried first, then the chain."""
     candidates = _candidates(model, chain, usage, max_models)
     extra = {"tools": tools} if tools else {}
     errors = []
     for attempt in candidates + settings.paid_models:
         try:
-            resp = _attempt(attempt, messages, extra, kwargs)
+            resp = _attempt(attempt, messages, extra, kwargs, api_key=api_key)
             if usage is not None:
                 usage.add_request()
             return resp
@@ -129,9 +131,10 @@ def chat(messages, tools=None, chain=None, usage=None, model=None, max_models: i
     raise RuntimeError("All models failed: " + "; ".join(errors))
 
 
-def _stream_chunks(model, messages, extra, kwargs):
+def _stream_chunks(model, messages, extra, kwargs, api_key: str | None = None):
     """One streaming completion. Raises before the first yield on most failures."""
-    resp = _client(OPENROUTER_URL, settings.openrouter_api_key).chat.completions.create(
+    resp = _client(OPENROUTER_URL, api_key or settings.openrouter_api_key) \
+        .chat.completions.create(
         model=model, messages=messages, temperature=0.3,
         max_tokens=settings.max_tokens, stream=True, **extra, **kwargs)
     it = iter(resp)
@@ -142,7 +145,8 @@ def _stream_chunks(model, messages, extra, kwargs):
     yield from it
 
 
-def stream(messages, tools=None, chain=None, usage=None, model=None, max_models: int = 4, **kwargs):
+def stream(messages, tools=None, chain=None, usage=None, model=None,
+           api_key: str | None = None, max_models: int = 4, **kwargs):
     """Yield OpenAI-style chunks; mirrors chat()'s fallback chain (pinned model first).
 
     A failure after the first chunk would mean lost text, so that is re-raised
@@ -154,7 +158,7 @@ def stream(messages, tools=None, chain=None, usage=None, model=None, max_models:
     for attempt in candidates + settings.paid_models:
         counted = False
         try:
-            for chunk in _stream_chunks(attempt, messages, extra, kwargs):
+            for chunk in _stream_chunks(attempt, messages, extra, kwargs, api_key=api_key):
                 if not counted:  # request went through: count it like chat() does
                     if usage is not None:
                         usage.add_request()
@@ -181,11 +185,12 @@ def stream(messages, tools=None, chain=None, usage=None, model=None, max_models:
     raise RuntimeError("All models failed: " + "; ".join(errors))
 
 
-def key_info() -> dict:
-    """Remaining credits and limits for the configured OpenRouter key."""
+def key_info(api_key: str | None = None) -> dict:
+    """Remaining credits and limits for the configured OpenRouter key (or one given)."""
+    key = api_key or settings.openrouter_api_key
     resp = httpx.get(
         f"{OPENROUTER_URL}/key",
-        headers={"Authorization": f"Bearer {settings.openrouter_api_key}"},
+        headers={"Authorization": f"Bearer {key}"},
         timeout=10,
     )
     resp.raise_for_status()
@@ -200,7 +205,7 @@ def _per_million(pricing: dict, key: str) -> float:
         return 0.0
 
 
-def model_options(limit: int = 30) -> list[tuple[str, str]]:
+def model_options(limit: int = 30, api_key: str | None = None) -> list[tuple[str, str]]:
     """(label, id) pairs for the UI model picker: tool-capable OpenRouter models,
     free ones first then cheapest. Prices shown are USD per 1M tokens (in/out)."""
     try:

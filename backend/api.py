@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from backend.auth import session_middleware_kwargs, session_uid
-from backend.routers import auth, browse, builds, chats, render
+from backend.routers import auth, browse, builds, chats, keys, render
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:  # so root-level modules are importable
@@ -119,6 +119,7 @@ def create_api(user_db: UserDB | None = None) -> FastAPI:
         return {"user": uid}
 
     api.include_router(auth.router, prefix="/api")
+    api.include_router(keys.router, prefix="/api")
     api.include_router(chats.router, prefix="/api")
     api.include_router(builds.router, prefix="/api")
     api.include_router(browse.router, prefix="/api")
