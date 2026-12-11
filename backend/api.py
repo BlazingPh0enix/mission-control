@@ -58,6 +58,11 @@ def create_api(user_db: UserDB | None = None) -> FastAPI:
     # One shared connection for everything that owns user data; routers reach it
     # through request.app.state so tests can inject a temporary database.
     api.state.user_db = user_db if user_db is not None else UserDB()
+    from kerbal_copilot.knowledge import KnowledgeBase  # noqa: E402
+    from kerbal_copilot.parts.db import PartsDB, ensure_parts_db  # noqa: E402
+
+    api.state.parts_db = PartsDB(ensure_parts_db())
+    api.state.kb = KnowledgeBase()
 
     api.include_router(auth.router, prefix="/api")
     api.include_router(chats.router, prefix="/api")

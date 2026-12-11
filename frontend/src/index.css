@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
 
 /* Design tokens (§4.5 of MIGRATION.md). The theme switch re-uses these. */
 :root {

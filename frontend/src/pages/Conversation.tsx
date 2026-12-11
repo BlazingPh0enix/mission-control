@@ -1,58 +1,201 @@
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams } from "react-router";
-import { api, type ChatDetail } from "../lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { api, type ChatDetail, type ChatMessage } from "../lib/api";
+import { streamChat, type StreamResult } from "../lib/stream";
 
-/** The selected conversation. Streaming lands in phase 3. */
+type ModelOption = { label: string; id: string };
+
+/** The streaming conversation (phase 3): composer, live deltas, status chip. */
 export default function Conversation() {
   const { chatId } = useParams();
+  const id = Number(chatId);
+  const qc = useQueryClient();
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  const { data: models } = useQuery({
+    queryKey: ["models"],
+    queryFn: () => api.get<ModelOption[]>("/api/models"),
+    staleTime: 1000 * 60 * 60,
+  });
+  const { data: quota } = useQuery({
+    queryKey: ["quota"],
+    queryFn: () => api.get<{ used: number; limit: number }>("/api/quota"),
+  });
+
   const { data: chat, isLoading } = useQuery({
     queryKey: ["chats", chatId],
     queryFn: () => api.get<ChatDetail>(`/api/chats/${chatId}`),
-    enabled: chatId !== undefined,
+    enabled: Number.isFinite(id),
   });
 
-  if (isLoading || !chat) {
-    return <div className="grid h-full place-items-center text-zinc-400">Loading…</div>;
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [streamText, setStreamText] = useState("");
+  const [status, setStatus] = useState<string | null>(null);
+  const [model, setModel] = useState<string>("auto");
+  const [error, setError] = useState<string | null>(null);
+  const streaming = useRef(false);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  // sync server state into local messages
+  useEffect(() => {
+    if (chat) setMessages(chat.messages);
+  }, [chat]);
+  // reset when switching chats
+  useEffect(() => {
+    setStreamText("");
+    setStatus(null);
+    setError(null);
+  }, [chatId]);
+
+  // keep the newest message in view while streaming
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+  }, [messages, streamText, status]);
+
+  const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: ["chats"] });
+    void qc.invalidateQueries({ queryKey: ["quota"] });
+  };
+
+  async function send(event?: FormEvent) {
+    event?.preventDefault();
+    const message = draft.trim();
+    if (!message || streaming.current || !Number.isFinite(id)) return;
+    streaming.current = true;
+    setError(null);
+    setDraft("");
+    setMessages((prev) => [...prev, { role: "user", content: message,
+                                     build: null, report: null }]);
+    setStreamText("");
+    try {
+      await streamChat(id, { message, model: model === "auto" ? null : model }, {
+        onDelta: (piece) => setStreamText((prev) => prev + piece),
+        onStatus: (text) => {
+          setStatus(text);
+          setStreamText("");  // a new tool round replaces the streamed text
+        },
+        onResult: (result: StreamResult) => {
+          setStreamText("");
+          setStatus(null);
+          setMessages((prev) => [...prev, {
+            role: "assistant", content: result.text,
+            build: result.build, report: result.report,
+          }]);
+          invalidate();
+        },
+        onError: (message_) => setError(message_),
+      });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      streaming.current = false;
+      setStatus(null);
+      void qc.invalidateQueries({ queryKey: ["chats", String(id)] });
+    }
   }
 
+  const waiting = streaming.current || status !== null;
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-zinc-200 px-6 py-3 dark:border-zinc-800">
-        <h1 className="font-semibold">{chat.title}</h1>
+        <h1 className="font-semibold">{chat?.title ?? "Chat"}</h1>
       </div>
-      <div className="flex-1 overflow-y-auto px-6 py-4">
-        {chat.messages.length === 0 && (
-          <p className="text-sm text-zinc-400">
-            Empty chat — describe a mission once streaming lands (phase 3).
+
+      <div ref={scroller} className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
+        {isLoading && <p className="text-sm text-zinc-400">Loading…</p>}
+        {messages.map((message, index) => (
+          <div key={index} className={message.role === "user" ? "flex justify-end" : ""}>
+            {message.role === "user" ? (
+              <div className="max-w-[70%] rounded-2xl bg-emerald-600/10 px-4 py-2 text-sm
+                              dark:bg-emerald-500/10">
+                {message.content}
+              </div>
+            ) : (
+              <div className="prose prose-sm max-w-[85%] dark:prose-invert
+                              prose-pre:bg-zinc-900 prose-code:before:content-none
+                              prose-code:after:content-none">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {message.content}
+                </ReactMarkdown>
+              </div>
+            )}
+          </div>
+        ))}
+        {(streamText || status) && (
+          <div>
+            {status && (
+              <div className="mb-2 inline-flex items-center gap-2 rounded-full
+                              bg-zinc-200/60 px-3 py-1 text-xs
+                              dark:bg-zinc-800/80">
+                <span className="h-2 w-2 animate-pulse rounded-full
+                                 bg-emerald-500" />
+                🛠️ {status}
+              </div>
+            )}
+            {streamText && (
+              <div className="prose prose-sm max-w-[85%] dark:prose-invert">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {streamText}
+                </ReactMarkdown>
+              </div>
+            )}
+          </div>
+        )}
+        {error && <p className="text-sm text-red-500">{error}</p>}
+      </div>
+
+      <form
+        onSubmit={send}
+        className="border-t border-zinc-200 p-4 dark:border-zinc-800"
+      >
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={composerRef}
+            rows={2}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            placeholder="Describe a mission — e.g. a Mun lander for career mode…"
+            className="flex-1 resize-none rounded-xl border border-zinc-300 px-4 py-2
+                       text-sm outline-none focus:border-emerald-500
+                       dark:border-zinc-700 dark:bg-zinc-900"
+          />
+          <select
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            className="max-w-52 rounded-lg border border-zinc-300 px-2 py-2 text-xs
+                       dark:border-zinc-700 dark:bg-zinc-900"
+          >
+            <option value="auto">Auto (default chain)</option>
+            {models?.map((option) => (
+              <option key={option.id} value={option.id}>{option.label}</option>
+            ))}
+          </select>
+          <button
+            type="submit"
+            disabled={waiting || !draft.trim()}
+            className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white
+                       transition hover:bg-emerald-500 active:scale-[0.98]
+                       disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            Send
+          </button>
+        </div>
+        {quota && (
+          <p className="mt-2 text-right text-xs text-zinc-400">
+            Requests today: {quota.used} / {quota.limit}
           </p>
         )}
-        <div className="space-y-4">
-          {chat.messages.map((message, index) => (
-            <div key={index} className={message.role === "user" ? "flex justify-end" : ""}>
-              {message.role === "user" ? (
-                <div className="max-w-[70%] rounded-2xl bg-emerald-600/10 px-4 py-2
-                                text-sm text-zinc-800 dark:bg-emerald-500/10 dark:text-zinc-100">
-                  {message.content}
-                </div>
-              ) : (
-                <div className="max-w-[85%] whitespace-pre-wrap text-[15px] leading-relaxed
-                                text-zinc-800 dark:text-zinc-100">
-                  {message.content}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="border-t border-zinc-200 p-4 dark:border-zinc-800">
-        <textarea
-          disabled
-          rows={2}
-          placeholder="Streaming arrives in phase 3 — describe a mission…"
-          className="w-full resize-none rounded-xl border border-zinc-300 px-4 py-2 text-sm
-                     disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900"
-        />
-      </div>
+      </form>
     </div>
   );
 }

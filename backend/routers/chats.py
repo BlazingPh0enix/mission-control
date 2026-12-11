@@ -1,12 +1,18 @@
-"""Chats: CRUD + history (phase 2). Streaming lands in phase 3.
+"""Chats: CRUD, history and the streaming turn (phases 2-3).
 
 Every route scopes through current_user — a chat that exists but belongs to
 someone else is indistinguishable from one that doesn't exist (§7 of MIGRATION.md).
 """
+import asyncio
+import json
+
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.auth import current_user
+from kerbal_copilot.config import settings
 
 router = APIRouter(prefix="/chats", tags=["chats"])
 
@@ -17,6 +23,11 @@ class ChatIn(BaseModel):
 
 class RenameIn(BaseModel):
     title: str = Field(min_length=1, max_length=80)
+
+
+class StreamIn(BaseModel):
+    message: str = Field(min_length=1, max_length=8000)
+    model: str | None = Field(default=None, max_length=200)
 
 
 def _db(request: Request):
@@ -65,3 +76,105 @@ def delete_chat(request: Request, chat_id: int, uid: int = Depends(current_user)
     except KeyError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Chat not found") from exc
     return {"ok": True}
+
+
+# streaming turn (phase 3) -------------------------------------------------------------
+
+def _owned_chat(chat_id: int, request: Request,
+                uid: int = Depends(current_user)) -> dict:
+    """Dependency: 404 (not 403) when the chat doesn't exist or isn't ours."""
+    chat = request.app.state.user_db.get_chat(uid, chat_id)
+    if chat is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Chat not found")
+    return chat
+
+
+def _sse(event: str, data) -> bytes:
+    """One ServerSentEvent frame in the wire format the SPA parser expects."""
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n".encode()
+
+
+_DONE = object()  # sentinel: the worker has drained the agent generator
+
+
+@router.post("/{chat_id}/stream")
+async def stream_chat(
+    request: Request,
+    body: StreamIn,
+    chat: dict = Depends(_owned_chat),  # noqa: B008 - FastAPI dependency injection
+    uid: int = Depends(current_user),
+):
+    """One agent turn as an SSE stream: delta / status / result / error / done.
+
+    The sync agent generator is pumped through a worker thread so the event loop
+    never blocks (§9 of MIGRATION.md), and the assistant turn is persisted inside
+    that worker — a disconnected client still keeps its history. (A plain
+    StreamingResponse with our own SSE encoder, because FastAPI's built-in SSE
+    producer mis-detects async-generator endpoints that use Depends.)
+    """
+    user_db = request.app.state.user_db
+    chat_id = chat["id"]
+    history = user_db.agent_history(uid, chat_id)  # before the new user message
+    message = body.message.strip()
+    auto_title = message[:48]
+    from kerbal_copilot.agent import Agent  # cheap: no network at construction
+
+    def run_turn():
+        agent = Agent(request.app.state.parts_db, user_db, request.app.state.kb)
+        if chat["title"] == "New design" and auto_title:
+            user_db.rename_chat(uid, chat_id, auto_title)
+        user_db.add_chat_message(uid, chat_id, "user", message)
+        for ev in agent.stream_run(message, history, model=body.model or None):
+            if ev["type"] == "result":
+                text, build, report = ev["value"]
+                user_db.add_chat_message(
+                    uid, chat_id, "assistant", text,
+                    build=build.model_dump() if build else None,
+                    report=report.model_dump() if report else None)
+                yield {"type": "result", "payload": {
+                    "text": text,
+                    "build": build.model_dump() if build else None,
+                    "report": report.model_dump() if report else None,
+                    "quota": {"used": user_db.requests_today(),
+                              "limit": settings.daily_request_budget},
+                }}
+            else:
+                yield ev
+
+    async def event_gen():
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+
+        def worker():
+            try:
+                for ev in run_turn():
+                    if ev["type"] == "delta":
+                        frame = _sse("delta", ev["text"])
+                    elif ev["type"] == "status":
+                        frame = _sse("status", ev["text"])
+                    elif ev["type"] == "error":
+                        frame = _sse("error", {"error": ev["text"]})
+                    else:  # result
+                        frame = _sse("result", ev["payload"])
+                    loop.call_soon_threadsafe(queue.put_nowait, frame)
+            except Exception as exc:  # stream errors reach the client as SSE
+                loop.call_soon_threadsafe(
+                    queue.put_nowait, _sse("error", {"error": str(exc)}))
+            finally:
+                loop.call_soon_threadsafe(queue.put_nowait, _DONE)
+
+        thread_task = asyncio.create_task(anyio.to_thread.run_sync(worker))
+        try:
+            while True:
+                frame = await queue.get()
+                yield frame
+                if frame is _DONE:  # sentinel after the final frame
+                    break
+        finally:
+            thread_task.cancel()
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
