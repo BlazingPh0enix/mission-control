@@ -55,17 +55,19 @@ shared key from `.env`.
 
 The React app (`frontend/`) is the main UI: open sign-up, httpOnly session cookies,
 multi-chat history, SSE-streamed agent turns, a 3D ship viewer, and light/dark/system
-theming. The legacy Gradio UI is still mounted at `/gradio` on the backend.
+theming. The legacy Gradio UI still exists in the repo and runs locally (and inside the
+Hugging Face Space) at `/gradio`.
 
 ### Architecture
 
 ```
-netlify.toml            Netlify: SPA build + /api/* proxy → the Space
+netlify.toml            Netlify: SPA build config + /api/* proxy → the backend
 frontend/               React + Vite + TS SPA (TanStack Query, R3F, Tailwind 4)
-app.py                  Space entry: uvicorn serves the full FastAPI app on :7860
+Dockerfile              Backend container: node builds the SPA, uv installs Python,
+                        uvicorn serves everything on :7860 (runs on Northflank)
 backend/
   api.py                create_api(): /api routers, security middleware, SPA static,
-                        gradio mounted at /gradio
+                        optional gradio mount at /gradio
   auth.py, crypto.py    sessions (argon2 + itsdangerous cookies), key encryption
   routers/              auth, chats (SSE), keys (BYOK), builds, browse, render
 src/kerbal_copilot/
@@ -80,7 +82,7 @@ knowledge/              curated notes: delta-v map, ascent tips, tech tree, mod 
 
 The parts database is distilled offline: on the gaming PC, `ingest` parses the
 `ModuleManager.ConfigCache` (patches applied) into `data/parts.db`, which is uploaded to a
-**private** Hugging Face dataset repo; other machines (and the Space) pull it with
+**private** Hugging Face dataset repo; other machines (and containers) pull it with
 `pull-data`. The agent sees only compact search results.
 
 ### Running locally
@@ -93,26 +95,48 @@ npm --prefix frontend run build   # emits frontend/dist, served by the backend
 uv run uvicorn backend.api:app --port 7860   # SPA at /, legacy UI at /gradio
 ```
 
-`uv run python app.py` also serves the full stack (that is what the Space runs).
-Frontend development: `npm --prefix frontend run dev` starts Vite on :5173 with `/api`
-proxied to :7860.
+`uv run python app.py` also serves the full stack. Frontend development:
+`npm --prefix frontend run dev` starts Vite on :5173 with `/api` proxied to :7860.
 
 ## Deployment
 
 | Piece | Where | Notes |
 |---|---|---|
-| SPA + `/api` proxy | Netlify ([kerbal-copilot.netlify.app](https://kerbal-copilot.netlify.app)) | `netlify.toml` builds `frontend/` and proxies `/api/*` to the Space, so the browser stays on one origin (cookies + SSE work) |
-| FastAPI backend + legacy `/gradio` | HF Space [TheMaskedOne/kerbal-copilot](https://huggingface.co/spaces/TheMaskedOne/kerbal-copilot) | free gradio SDK (Docker Spaces need PRO); `app.py` runs uvicorn on :7860 |
+| SPA + `/api` proxy | Netlify — [kerbal-copilot.netlify.app](https://kerbal-copilot.netlify.app) | `netlify.toml` builds `frontend/` and proxies `/api/*` to the backend, so the browser stays on one origin (cookies + SSE work) |
+| FastAPI backend | Northflank service `kerbal-copilot-api` (project `kerbal-copilot`) | built from this repo's Dockerfile on every push to `main`; plan `nf-compute-20` (0.2 vCPU / 512 MB, inside the free Sandbox) |
 | User data | Turso free tier | embedded replica at `data/user-replica.db`; survives restarts |
 
-Push the Space with `uv run python deploy_space.py` (needs `HF_WRITE_TOKEN`); it also
-syncs the secrets below. Redeploy the SPA from Netlify (the `netlify.toml` in this repo
-is the build config).
+### Northflank backend
 
-Space settings: secrets `OPENROUTER_API_KEY`, `SECRET_KEY`, `TURSO_DATABASE_URL`,
-`TURSO_AUTH_TOKEN`, `HF_TOKEN`, `HF_DATA_REPO`, `APP_USERNAME`, `APP_PASSWORD`;
-variables `COOKIE_SECURE=1` and `PUBLIC_ORIGIN=https://kerbal-copilot.netlify.app`
-(the proxy front door — its Origin is allowed through the CSRF check).
+The service builds the Dockerfile from GitHub (no registry needed). Environment:
+
+- `SECRET_KEY` — session cookies + BYOK key encryption
+- `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` — cloud replica of user data
+- `HF_TOKEN` / `HF_DATA_REPO` — read token + dataset id (`parts.db` download)
+- `OPENROUTER_API_KEY` — server fallback key (admin account only)
+- `APP_USERNAME` / `APP_PASSWORD` — seeds the admin account
+- `COOKIE_SECURE=1`, `PUBLIC_ORIGIN=https://kerbal-copilot.netlify.app`
+- `KC_NO_GRADIO=1` — skips the legacy Gradio demo (the heaviest import), which keeps
+  the container comfortably inside 512 MB; the SPA and `/api` are still served
+
+Pushing to `main` rebuilds and redeploys the service automatically. The live URL is
+`https://http--kerbal-copilot-api--yws2rqg2dyx5.code.run` (also a working front door —
+it serves the SPA too). Details and setup from scratch: `DEPLOY-NORTHFLANK.md`.
+
+### Netlify
+
+`netlify.toml` in the repo root is the build config (base `frontend/`, publish `dist`);
+`frontend/public/netlify.toml` ships the redirect rules inside the built site — keep the
+`/api/*` target in both files in sync. The SPA is redeployed after each frontend change
+(or from `frontend/dist` as a static deploy).
+
+### Hugging Face Space (paused)
+
+The Space `TheMaskedOne/kerbal-copilot` runs the same backend via the gradio SDK
+(`app.py` calls `demo.launch(_app=…)` with the API as the base ASGI app, pointer page at
+`/`). It is currently **paused** — `uv run python deploy_space.py` (needs
+`HF_WRITE_TOKEN`) re-pushes the app and un-pauses it. Docker Spaces need a PRO
+subscription, which is why the free path uses the gradio SDK.
 
 Local `.env` variables:
 
@@ -120,9 +144,9 @@ Local `.env` variables:
 |---|---|---|
 | `OPENROUTER_API_KEY` | yes | server fallback key (admin account only) |
 | `SECRET_KEY` | yes for the web app | signs session cookies and the BYOK key encryption (`openssl rand -hex 32`) |
-| `HF_WRITE_TOKEN` | for deploy_space.py | pushing the Space |
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | recommended | cloud replica of user data |
 | `HF_TOKEN` / `HF_DATA_REPO` | no | downloading `parts.db` |
-| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | no | cloud replica of user data (recommended) |
+| `HF_WRITE_TOKEN` | for deploy_space.py | pushing the HF Space |
 | `GROQ_API_KEY` | no | backup provider if OpenRouter fails |
 | `TAVILY_API_KEY` | no | enables the web_search / fetch_page tools |
 | `APP_USERNAME` / `APP_PASSWORD` | no | seeds the admin account |
@@ -137,14 +161,15 @@ All commands run from the repo root.
 | Command | Where | What it does |
 |---|---|---|
 | `uv run kerbal-copilot ingest --ksp "<KSP folder>" --upload` | Gaming PC | Parses `ModuleManager.ConfigCache` and builds `data/parts.db` (launch KSP once first), then uploads it |
-| `uv run kerbal-copilot pull-data` | Laptop / Space | Downloads the latest `parts.db` |
+| `uv run kerbal-copilot pull-data` | Laptop / containers | Downloads the latest `parts.db` |
 | `uv run kerbal-copilot search "vacuum engine" --role engine` | Anywhere | Searches parts |
 | `uv run kerbal-copilot ask "Design a Mun flyby rocket"` | Anywhere | One agent turn in the terminal |
 | `uv run kerbal-copilot migrate` | Anywhere | Creates the accounts schema and backfills the admin (idempotent, remote with Turso) |
-| `uv run python app.py` | Anywhere | The full web app on http://localhost:7860 (what the Space runs) |
-| `uv run uvicorn backend.api:app --port 7860` | Anywhere | Same thing, without building the legacy demo |
-| `uv run python deploy_space.py` | Wherever deploys happen | Pushes the app + secrets to the HF Space |
-| `uv run pytest -q` and `uv run ruff check .` | Anywhere | Tests and lint (CI runs these) |
+| `git push` | Repo | Rebuilds and redeploys the Northflank backend |
+| `uv run python app.py` | Anywhere | The full web app on http://localhost:7860 (SPA + legacy UI) |
+| `uv run uvicorn backend.api:app --port 7860` | Anywhere | Same, without building the legacy demo |
+| `uv run python deploy_space.py` | Wherever | Pushes the app to the (paused) HF Space |
+| `uv run pytest -q` and `uv run ruff check .` | Anywhere | Tests and lint |
 
 ### Model chain
 
@@ -174,5 +199,5 @@ settings page). The model picker in the composer can pin any specific model for 
   budget, and that at least one free tool-capable model is live.
 - **402 on send in the chat** — your account has no OpenRouter key yet; add one under
   the 🔑 Keys page.
-- **Login prompt at the app URL** — the legacy `/gradio` UI uses `APP_USERNAME`/
-  `APP_PASSWORD` from `.env`; the SPA has its own open sign-up.
+- **Login prompt at a backend URL** — the legacy `/gradio` UI (local builds) uses
+  `APP_USERNAME`/`APP_PASSWORD` from `.env`; the SPA has its own open sign-up.
