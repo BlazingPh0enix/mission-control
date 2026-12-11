@@ -64,7 +64,8 @@ def parse_build(build) -> Build:
     return Build.model_validate(build)
 
 
-def make_tools(agent) -> dict:
+def make_tools(agent, user_id: int | None = None) -> dict:
+    """Tool closures. user_id scopes data tools to one account (None = legacy)."""
     db, udb, kb = agent.db, agent.user_db, agent.kb
 
     def search_parts(query, role=None, size=None, mod=None, limit=10):
@@ -88,19 +89,20 @@ def make_tools(agent) -> dict:
         return mods.mod_info(name, db)
 
     def tech_path(parts):
-        facts = udb.get_facts()
+        facts = udb.get_facts(user_id)
         unlocked = [t.strip() for t in facts.get("unlocked_tech", "").split(",") if t.strip()]
         return techtree.tech_path(parts, db, unlocked)
 
     def builds(action, build_id=None, name=None, build=None):
         if action == "list":
-            return udb.list_builds()
+            return udb.list_builds(user_id=user_id)
         if action == "load" and build_id is not None:
-            loaded, report = udb.load_build(int(build_id))
+            loaded, report = udb.load_build(int(build_id), user_id=user_id)
             return {"build": loaded.model_dump(), "report": report.model_dump() if report else None}
         if action == "save" and build:
             parsed = parse_build(build)
-            return {"saved_id": udb.save_build(parsed, delta_v.evaluate(parsed, db), name)}
+            return {"saved_id": udb.save_build(parsed, delta_v.evaluate(parsed, db),
+                                               name, user_id=user_id)}
         return {"error": "Use action list, load (with build_id) or save (with build)."}
 
     table = {f.__name__: f for f in (search_parts, get_part, evaluate_build, mission_budget,

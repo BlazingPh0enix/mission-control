@@ -88,11 +88,13 @@ def _scan_stream(chunks):
 
 
 class Agent:
-    def __init__(self, db: PartsDB, user_db: UserDB, kb: KnowledgeBase):
+    def __init__(self, db: PartsDB, user_db: UserDB, kb: KnowledgeBase,
+                 user_id: int | None = None):
         self.db, self.user_db, self.kb = db, user_db, kb
+        self.user_id = user_id  # scope facts/builds/tools to one account (None = legacy)
         self.last_budget: float | None = None
         self.schemas = tool_schemas(web_enabled=bool(settings.tavily_api_key))
-        self.tools = make_tools(self)
+        self.tools = make_tools(self, user_id)
         self.prompt_template = PROMPT_PATH.read_text(encoding="utf-8")
 
     @classmethod
@@ -100,9 +102,10 @@ class Agent:
         return cls(PartsDB(ensure_parts_db()), UserDB(), KnowledgeBase())
 
     def system_prompt(self) -> str:
-        facts = self.user_db.get_facts()
+        facts = self.user_db.get_facts(self.user_id)
         fact_lines = "\n".join(f"- {k}: {v}" for k, v in facts.items() if v) or "- (none yet)"
-        builds = "\n".join(self.user_db.recent_build_summaries()) or "- (none yet)"
+        builds = "\n".join(self.user_db.recent_build_summaries(user_id=self.user_id)) \
+            or "- (none yet)"
         schema = json.dumps(Build.model_json_schema(), separators=(",", ":"))
         return (self.prompt_template
                 .replace("{profile_facts}", fact_lines)

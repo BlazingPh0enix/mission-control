@@ -190,6 +190,38 @@ def test_chat_isolation_between_users(api_client):
     assert other_client.delete(f"/api/chats/{mine[0]['id']}").status_code == 404
 
 
+def test_builds_facts_scoped_per_user(api_client):
+    """Builds and profile facts are invisible to other accounts (§7.4)."""
+    api_client.post("/api/auth/signup", json={
+        "username": "owner", "password": "long-enough-password"})
+    # save a build through the API
+    build = {"name": "Secret rocket", "mission": "mun flyby",
+             "stages": [{"label": "S1", "parts": [{"name": "testTank"}]}]}
+    response = api_client.post("/api/builds", json={"build": build})
+    assert response.status_code == 201, response.json()
+    api_client.put("/api/profile", json={"game_mode": "career"})
+
+    other = TestClient(api_client.app)
+    other.post("/api/auth/signup", json={
+        "username": "intruder", "password": "long-enough-password"})
+    builds = other.get("/api/builds").json()
+    assert builds == []
+    assert other.get("/api/builds/1").status_code == 404  # looks missing, not forbidden
+    assert other.post("/api/builds/1/outcome", json={
+        "status": "retired", "outcome": "hax"}).status_code == 404
+    assert "game_mode" not in other.get("/api/profile").json()  # facts are scoped
+
+
+def test_profile_roundtrip(api_client):
+    api_client.post("/api/auth/signup", json={
+        "username": "pilot", "password": "long-enough-password"})
+    saved = api_client.put("/api/profile", json={
+        "game_mode": "science", "unlocked_tech": "basicRocketry,generalRocketry",
+        "preferences": "small stages"}).json()
+    assert saved["game_mode"] == "science"
+    assert saved["unlocked_tech"] == "basicRocketry,generalRocketry"
+
+
 def test_signup_login_logout_me_flow(api_client):
     me = "/api/auth/me"
     user = api_client.post("/api/auth/signup", json={

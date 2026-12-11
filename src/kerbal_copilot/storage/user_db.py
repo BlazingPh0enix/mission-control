@@ -91,53 +91,86 @@ class UserDB:
             return rows
 
     # builds ------------------------------------------------------------------
-    def save_build(self, build: Build, report: BuildReport | None = None, name=None) -> int:
+    def save_build(self, build: Build, report: BuildReport | None = None, name=None,
+                   user_id: int | None = None) -> int:
         rows = self._q(
-            "INSERT INTO builds (name, mission, build_json, report_json) VALUES (?,?,?,?) "
-            "RETURNING id",
+            "INSERT INTO builds (name, mission, build_json, report_json, user_id) "
+            "VALUES (?,?,?,?,?) RETURNING id",
             (name or build.name, build.mission, build.model_dump_json(),
-             report.model_dump_json() if report else None),
+             report.model_dump_json() if report else None, user_id),
             write=True,
         )
         return rows[0][0]
 
-    def list_builds(self, limit: int = 20) -> list[dict]:
-        rows = self._q("SELECT id, name, mission, status, outcome, report_json, created_at "
-                       "FROM builds ORDER BY id DESC LIMIT ?", (limit,))
+    def list_builds(self, limit: int = 20, user_id: int | None = None) -> list[dict]:
+        sql = ("SELECT id, name, mission, status, outcome, report_json, created_at "
+               "FROM builds")
+        args: list = []
+        if user_id is not None:  # scoped: only the caller's builds
+            sql += " WHERE user_id = ?"
+            args.append(user_id)
+        sql += " ORDER BY id DESC LIMIT ?"
+        args.append(limit)
         out = []
-        for build_id, name, mission, status, outcome, report_json, created in rows:
+        for build_id, name, mission, status, outcome, report_json, created in \
+                self._q(sql, tuple(args)):
             total = json.loads(report_json)["total_dv_vac"] if report_json else None
             out.append({"id": build_id, "name": name, "mission": mission, "status": status,
                         "outcome": outcome, "total_dv": total, "created_at": created})
         return out
 
-    def load_build(self, build_id: int) -> tuple[Build, BuildReport | None]:
-        rows = self._q("SELECT build_json, report_json FROM builds WHERE id = ?", (build_id,))
+    def load_build(self, build_id: int, user_id: int | None = None) \
+            -> tuple[Build, BuildReport | None]:
+        sql = "SELECT build_json, report_json FROM builds WHERE id = ?"
+        args: list = [build_id]
+        if user_id is not None:  # ownership: another user's build looks missing
+            sql += " AND user_id = ?"
+            args.append(user_id)
+        rows = self._q(sql, tuple(args))
         if not rows:
             raise KeyError(f"No saved build with id {build_id}")
         build = Build.model_validate_json(rows[0][0])
         report = BuildReport.model_validate_json(rows[0][1]) if rows[0][1] else None
         return build, report
 
-    def set_outcome(self, build_id: int, status: str, outcome: str) -> None:
-        self._q("UPDATE builds SET status = ?, outcome = ? WHERE id = ?",
-                (status, outcome, build_id), write=True)
+    def set_outcome(self, build_id: int, status: str, outcome: str,
+                    user_id: int | None = None) -> None:
+        sql = "UPDATE builds SET status = ?, outcome = ? WHERE id = ?"
+        args: list = [status, outcome, build_id]
+        if user_id is not None:
+            sql += " AND user_id = ?"
+            args.append(user_id)
+        cur = self.conn.execute(sql, args)
+        self.conn.commit()
+        if self.remote:
+            try:
+                self.conn.sync()
+            except Exception as exc:  # the write already reached Turso; sync is a pull
+                log.warning("Turso sync failed: %s", exc)
+        if cur.rowcount == 0:
+            raise KeyError(f"No saved build with id {build_id}")
 
-    def recent_build_summaries(self, n: int = 5) -> list[str]:
+    def recent_build_summaries(self, n: int = 5, user_id: int | None = None) -> list[str]:
         lines = []
-        for b in self.list_builds(n):
+        for b in self.list_builds(n, user_id=user_id):
             dv = f"{b['total_dv']:,.0f} m/s" if b["total_dv"] else "not evaluated"
             note = f" ({b['outcome']})" if b["outcome"] else ""
-            lines.append(f"- #{b['id']} {b['name']} for {b['mission']}: {dv}, {b['status']}{note}")
+            lines.append(f"- #{b['id']} {b['name']} for {b['mission']}: {dv}, "
+                         f"{b['status']}{note}")
         return lines
 
     # facts ---------------------------------------------------------------------
-    def set_fact(self, key: str, value: str) -> None:
-        self._q("INSERT OR REPLACE INTO facts (key, value, updated_at) VALUES (?,?,?)",
-                (key, value, _now().isoformat()), write=True)
+    def set_fact(self, key: str, value: str, user_id: int | None = None) -> None:
+        self._q("INSERT OR REPLACE INTO facts (user_id, key, value, updated_at) "
+                "VALUES (?,?,?,?)",
+                (user_id, key, value, _now().isoformat()), write=True)
 
-    def get_facts(self) -> dict[str, str]:
-        return {k: v for k, v in self._q("SELECT key, value FROM facts")}
+    def get_facts(self, user_id: int | None = None) -> dict[str, str]:
+        if user_id is None:  # legacy rows (gradio era)
+            rows = self._q("SELECT key, value FROM facts WHERE user_id IS NULL")
+        else:
+            rows = self._q("SELECT key, value FROM facts WHERE user_id = ?", (user_id,))
+        return {k: v for k, v in rows}
 
     # chat history ------------------------------------------------------------------
     def add_message(self, role: str, content: str) -> None:

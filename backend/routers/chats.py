@@ -120,7 +120,8 @@ async def stream_chat(
     from kerbal_copilot.agent import Agent  # cheap: no network at construction
 
     def run_turn():
-        agent = Agent(request.app.state.parts_db, user_db, request.app.state.kb)
+        agent = Agent(request.app.state.parts_db, user_db, request.app.state.kb,
+                      user_id=uid)  # scoped: facts/builds/tech belong to this caller
         if chat["title"] == "New design" and auto_title:
             user_db.rename_chat(uid, chat_id, auto_title)
         user_db.add_chat_message(uid, chat_id, "user", message)

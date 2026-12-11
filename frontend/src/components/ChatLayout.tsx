@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMe, useSetMe } from "../lib/auth";
 import { api, type ChatSummary } from "../lib/api";
+import BuildPanel from "./BuildPanel";
 
 /** App shell: chat sidebar on the left, the active conversation on the right. */
 export default function ChatLayout() {
@@ -145,6 +146,7 @@ export default function ChatLayout() {
       <main className="min-w-0 flex-1">
         <Outlet />
       </main>
+      <BuildPanel />
     </div>
   );
 }

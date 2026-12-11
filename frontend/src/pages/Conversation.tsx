@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, type ChatDetail, type ChatMessage } from "../lib/api";
+import { useBuildStore, type BuildJson, type ReportJson } from "../lib/store";
 import { streamChat, type StreamResult } from "../lib/stream";
 
 type ModelOption = { label: string; id: string };
@@ -14,6 +15,7 @@ export default function Conversation() {
   const id = Number(chatId);
   const qc = useQueryClient();
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const setBuild = useBuildStore((s) => s.set);
 
   const { data: models } = useQuery({
     queryKey: ["models"],
@@ -85,6 +87,7 @@ export default function Conversation() {
             role: "assistant", content: result.text,
             build: result.build, report: result.report,
           }]);
+          setBuild(result.build as BuildJson, result.report as ReportJson);
           invalidate();
         },
         onError: (message_) => setError(message_),
