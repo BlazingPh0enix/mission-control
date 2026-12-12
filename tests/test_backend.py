@@ -270,6 +270,63 @@ def test_byok_flow(api_client, monkeypatch):
     assert api_client.get("/api/auth/me").json()["has_openrouter_key"] is False
 
 
+def test_signup_credits_tier_controls_model_list(api_client, monkeypatch):
+    """The sign-up balance choice decides which models the picker may show."""
+    import backend.routers.browse as browse
+
+    seen: list[str] = []
+
+    def fake_options(limit=30, api_key=None, mode="free"):
+        seen.append(mode)
+        return [("Automatic", "auto")]
+
+    monkeypatch.setattr(browse, "model_options", fake_options)
+
+    user = api_client.post("/api/auth/signup", json={
+        "username": "freeflyer", "password": "long-enough-password",
+        "has_credits": False}).json()
+    assert user["has_credits"] is False
+    api_client.get("/api/models")
+    assert seen[-1] == "free"
+
+    # a credited account only sees the curated cheap list
+    other = api_client.post("/api/auth/signup", json={
+        "username": "credited", "password": "long-enough-password",
+        "has_credits": True}).json()
+    assert other["has_credits"] is True
+    api_client.get("/api/models")
+    assert seen[-1] == "credits"
+
+    # the tier is switchable later from the settings page
+    switched = api_client.put("/api/auth/credits", json={"has_credits": False}).json()
+    assert switched["has_credits"] is False
+    assert api_client.get("/api/auth/me").json()["has_credits"] is False
+    api_client.get("/api/models")
+    assert seen[-1] == "free"
+
+
+def test_spa_is_served_without_the_gradio_demo(tmp_path, monkeypatch):
+    """KC_NO_GRADIO=1 must still serve the SPA (production ran with it and 404'd)."""
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+
+    from backend.api import ROOT
+
+    if not (ROOT / "frontend" / "dist" / "index.html").exists():
+        pytest.skip("frontend/dist is not built in this environment")
+    monkeypatch.setenv("KC_NO_GRADIO", "1")
+    from backend.api import create_api
+    from kerbal_copilot.storage.user_db import UserDB
+
+    app = create_api(UserDB(tmp_path / "user.db", remote=False))
+    with TestClient(app) as client:
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "text/html" in response.headers["content-type"]
+        assert Path(ROOT / "frontend" / "dist" / "index.html").exists()
+
+
 def test_signup_login_logout_me_flow(api_client):
     me = "/api/auth/me"
     user = api_client.post("/api/auth/signup", json={
