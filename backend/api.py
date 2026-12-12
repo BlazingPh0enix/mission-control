@@ -100,15 +100,7 @@ class SPAStaticFiles(StaticFiles):
 
 
 def create_api(user_db: UserDB | None = None) -> FastAPI:
-    if os.getenv("KC_SPACE_SERVED_BY_GRADIO") == "1":
-        # On the HF Space the gradio launch serves THIS app and appends its own
-        # routes to it — so the app must be gradio's FastAPI subclass, not a
-        # plain FastAPI (launch's ready-check hits gradio's /gradio_api paths).
-        from gradio.routes import App as GradioApp
-
-        api = GradioApp()
-    else:
-        api = FastAPI(title="Kerbal Copilot", docs_url="/api/docs")
+    api = FastAPI(title="Kerbal Copilot", docs_url="/api/docs")
 
     api.add_middleware(SessionMiddleware, **session_middleware_kwargs())
     api.middleware("http")(_auth_guard_middleware)
@@ -141,11 +133,10 @@ def create_api(user_db: UserDB | None = None) -> FastAPI:
     api.include_router(browse.router, prefix="/api")
     api.include_router(render.router, prefix="/api")
 
-    # On the Hugging Face Space the gradio launch itself serves this app (with
-    # gradio's pointer page at /), so the extra mounts would only clash with the
-    # routes gradio injects into it. KC_NO_GRADIO=1 (small containers) skips only
-    # the legacy demo, which is the heaviest import.
-    if os.getenv("KC_SPACE_SERVED_BY_GRADIO") != "1" and os.getenv("KC_NO_GRADIO") != "1":
+    # KC_NO_GRADIO=1 (small containers) skips only the legacy demo, the heaviest
+    # import. The SPA and the /gradio redirect are ALWAYS mounted — they do not
+    # depend on the demo being present (a 404 on / in production came from this).
+    if os.getenv("KC_NO_GRADIO") != "1":
         # The legacy UI, unchanged, behind its existing login if configured.
         from app import create_demo  # noqa: E402  (root module, needs ROOT on sys.path)
 
@@ -157,11 +148,12 @@ def create_api(user_db: UserDB | None = None) -> FastAPI:
         gr.mount_gradio_app(api, demo, path="/gradio", theme=make_theme(), css=CSS,
                             auth=auth_pair)
 
-        # The SPA. Registered last so /api/* and /gradio always win; deep links such as
-        # /signin fall back to index.html for client-side routing.
-        dist = ROOT / "frontend" / "dist"
-        if (dist / "index.html").exists():
-            api.mount("/", SPAStaticFiles(directory=dist), name="frontend")
+    # The SPA. Registered last so /api/* and /gradio always win; deep links such as
+    # /signin fall back to index.html for client-side routing. Mounted regardless
+    # of the legacy demo: production runs with KC_NO_GRADIO=1.
+    dist = ROOT / "frontend" / "dist"
+    if (dist / "index.html").exists():
+        api.mount("/", SPAStaticFiles(directory=dist), name="frontend")
     return api
 
 

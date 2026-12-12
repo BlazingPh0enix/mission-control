@@ -16,3 +16,6 @@ data/*
 GameData/
 *.ConfigCache
 *.craft
+
+docs/ux-review/
+

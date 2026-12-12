@@ -1,9 +1,9 @@
 # Deploying the FastAPI backend on Northflank (free Sandbox)
 
-Fallback/alternative to the Hugging Face Space backend. Northflank's **Sandbox**
+This is the reference backend deployment for the live site. Northflank's **Sandbox**
 plan is free and **always on** (no sleeping): 2 services, 1 database, up to
-$20/mo of resources — our backend fits on `nf-compute-50` (0.5 vCPU / 1 GB,
-≈ $12/mo, i.e. $0 inside the Sandbox).
+$20/mo of resources — the backend fits on `nf-compute-20` (0.2 vCPU / 512 MB,
+≈ $5/mo, inside the Sandbox allowance).
 
 The frontend stays on **Netlify** (kerbal-copilot.netlify.app); Netlify's
 `/api/*` proxy is pointed at whichever backend URL is live, so the browser
