@@ -26,6 +26,7 @@ export default function Keys() {
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tierSaved, setTierSaved] = useState(false);
 
   useEffect(() => {
     if (status && !status.has_key) return; // stay on the page until a key is saved
@@ -59,11 +60,15 @@ export default function Keys() {
 
   async function setCredits(value: boolean) {
     setBusy(true);
+    setError(null);
     try {
       const updated = await api.put<Me>("/api/auth/credits", { has_credits: value });
       setMe(updated);
-      // The model list is per-account, so it must be refetched after the switch.
-      void qc.invalidateQueries({ queryKey: ["models"] });
+      setTierSaved(true);
+      window.setTimeout(() => setTierSaved(false), 4000);
+      // Drop the cached picker list: it is per-tier, so the chat must refetch.
+      await qc.invalidateQueries({ queryKey: ["models"] });
+      await qc.refetchQueries({ queryKey: ["models"] });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not update the tier");
     } finally {
@@ -147,11 +152,13 @@ export default function Keys() {
                            focus-visible:ring-2 focus-visible:ring-emerald-500/40
                            dark:border-zinc-700 dark:bg-zinc-800"
               />
-              {error && <p className="text-sm text-red-500">{error}</p>}
               <PrimaryButton onClick={save} disabled={busy || !apiKey.trim()}>
                 {busy ? "Validating…" : "Connect key"}
               </PrimaryButton>
             </div>
+          )}
+          {error && (
+            <p role="alert" className="mt-3 text-sm text-red-500">{error}</p>
           )}
         </div>
 
@@ -160,8 +167,8 @@ export default function Keys() {
           <h2 className="text-sm font-semibold">Model tier</h2>
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
             {me?.has_credits
-              ? "Your key has credits, so the picker shows a short list of cheap, accurate models."
-              : "No credits: the copilot uses free models only and never charges you."}
+              ? "Credits: the picker offers only a few cheap, accurate models (3 total)."
+              : "No credits: the picker offers free models only, and nothing is charged."}
           </p>
           <label className="mt-3 flex items-center gap-2 text-sm">
             <input type="checkbox" checked={Boolean(me?.has_credits)}
@@ -170,6 +177,11 @@ export default function Keys() {
                    className="accent-emerald-600" />
             My OpenRouter account has credits
           </label>
+          {tierSaved && (
+            <p className="mt-2 text-xs text-emerald-600">
+              Tier updated — the model list in the chat changes immediately.
+            </p>
+          )}
         </div>
 
         <div className="text-center">

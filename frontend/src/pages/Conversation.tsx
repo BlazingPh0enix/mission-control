@@ -103,9 +103,12 @@ export default function Conversation() {
   const { data: me } = useMe();
 
   const { data: models } = useQuery({
-    queryKey: ["models"],
+    // Keyed by tier so a change on /settings can never show a stale list.
+    queryKey: ["models", me?.has_credits ?? null, me?.is_admin ?? null],
     queryFn: () => api.get<ModelOption[]>("/api/models"),
-    staleTime: 1000 * 60 * 60,
+    enabled: me !== undefined,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
   const { data: quota } = useQuery({
     queryKey: ["quota"],
@@ -129,6 +132,13 @@ export default function Conversation() {
   const [needsKey, setNeedsKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
+
+  // If the selected model is no longer offered (tier change), fall back to Automatic.
+  useEffect(() => {
+    if (models && model !== "auto" && !models.some((option) => option.id === model)) {
+      setModel("auto");
+    }
+  }, [models, model]);
 
   // sync server state into local messages
   useEffect(() => {
