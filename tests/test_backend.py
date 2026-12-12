@@ -310,7 +310,7 @@ def test_signup_credits_tier_controls_model_list(api_client, monkeypatch):
     api_client.app.state.user_db._q("UPDATE users SET is_admin = 1 WHERE id = ?",
                                     (admin["id"],), write=True)
     api_client.get("/api/models")
-    assert seen[-1] == "credits"
+    assert seen[-1] == "all"  # the admin gets the complete catalogue
 
 
 def test_spa_is_served_without_the_gradio_demo(tmp_path, monkeypatch):
