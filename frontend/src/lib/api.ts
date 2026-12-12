@@ -48,7 +48,8 @@ export const api = {
 };
 
 export type Me = { id: number; username: string; email: string | null;
-                   is_admin: boolean; has_openrouter_key: boolean };
+                   is_admin: boolean; has_openrouter_key: boolean;
+                   has_credits: boolean };
 export type ChatSummary = {
   id: number;
   title: string;
@@ -60,5 +61,10 @@ export type ChatMessage = {
   content: string;
   build: Record<string, unknown> | null;
   report: Record<string, unknown> | null;
+  created_at?: string | null;
 };
 export type ChatDetail = ChatSummary & { messages: ChatMessage[] };
+export type Quota =
+  | { kind: "shared"; used: number; limit: number; has_credits: boolean }
+  | { kind: "user_key"; usage: number | null; limit: number | null;
+      has_credits: boolean; error?: string };
