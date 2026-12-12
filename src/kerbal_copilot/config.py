@@ -49,7 +49,6 @@ class Settings(BaseSettings):
         "google/gemini-2.5-flash-lite",
         "deepseek/deepseek-v4-flash",
         "openai/gpt-oss-20b",
-        "google/gemma-4-26b-a4b-it",
     ]
     vision_models: list[str] = [
         "google/gemma-4-31b-it:free",

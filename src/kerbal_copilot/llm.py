@@ -262,11 +262,11 @@ def model_options(limit: int = 30, api_key: str | None = None,
         if prompt < 0 or completion < 0:  # router endpoints report a sentinel price
             continue
         if is_free:
-            label = f"{model_id} - free"
+            label = f"{model_id} · free"
         elif prompt == completion == 0:
-            label = f"{model_id} - $0"
+            label = f"{model_id} · $0"
         else:
-            label = f"{model_id} - ${prompt:.2f} in / ${completion:.2f} out per 1M"
+            label = f"{model_id} · ${prompt:.2f} in / ${completion:.2f} out per 1M"
         order = rank.get(model_id, 999) if mode == "credits" else prompt + completion
         options.append((order, label, model_id))
     options.sort(key=lambda entry: (entry[0], entry[2]))

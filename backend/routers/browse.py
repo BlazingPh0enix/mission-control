@@ -19,12 +19,18 @@ def _user_db(request: Request):
 
 @router.get("/models")
 def models(request: Request, uid: int = Depends(current_user)) -> list[dict]:
-    """Model picker options for THIS account: free-only for no-credit accounts,
-    the short curated cheap list for credited ones (§7.11: labels only)."""
+    """Model picker options for THIS account.
+
+    Credited accounts (and the admin, who runs on the server key) see only the
+    short curated list; everyone else sees free models only. The list is capped
+    so the picker stays scannable (§7.11: labels only).
+    """
     user = _user_db(request).get_user_by_id(uid) or {}
-    mode = "credits" if user.get("has_credits") else "free"
+    credited = bool(user.get("has_credits")) or bool(user.get("is_admin"))
+    mode = "credits" if credited else "free"
+    limit = 3 if credited else 4
     return [{"label": label, "id": model_id}
-            for label, model_id in model_options(15, mode=mode)]
+            for label, model_id in model_options(limit, mode=mode)]
 
 
 @router.get("/quota")

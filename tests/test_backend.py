@@ -304,6 +304,14 @@ def test_signup_credits_tier_controls_model_list(api_client, monkeypatch):
     api_client.get("/api/models")
     assert seen[-1] == "free"
 
+    # the admin account is credited by definition (it runs on the server key)
+    admin = api_client.post("/api/auth/signup", json={
+        "username": "adminprobe", "password": "long-enough-password"}).json()
+    api_client.app.state.user_db._q("UPDATE users SET is_admin = 1 WHERE id = ?",
+                                    (admin["id"],), write=True)
+    api_client.get("/api/models")
+    assert seen[-1] == "credits"
+
 
 def test_spa_is_served_without_the_gradio_demo(tmp_path, monkeypatch):
     """KC_NO_GRADIO=1 must still serve the SPA (production ran with it and 404'd)."""
