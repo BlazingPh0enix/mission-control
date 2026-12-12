@@ -49,7 +49,8 @@ export const api = {
 
 export type Me = { id: number; username: string; email: string | null;
                    is_admin: boolean; has_openrouter_key: boolean;
-                   has_credits: boolean };
+                   has_credits: boolean; credit_wallet: number | null;
+                   custom_model: string | null };
 export type ChatSummary = {
   id: number;
   title: string;
@@ -65,6 +66,11 @@ export type ChatMessage = {
 };
 export type ChatDetail = ChatSummary & { messages: ChatMessage[] };
 export type Quota =
-  | { kind: "shared"; used: number; limit: number; has_credits: boolean }
+  | { kind: "shared"; used: number; limit: number; has_credits: boolean;
+      wallet: number | null }
   | { kind: "user_key"; usage: number | null; limit: number | null;
-      has_credits: boolean; error?: string };
+      has_credits: boolean; wallet: number | null; error?: string };
+export type ModelDetails = {
+  id: string; name: string; prompt_price: number; completion_price: number;
+  free: boolean; context_length: number | null; supports_tools: boolean;
+};

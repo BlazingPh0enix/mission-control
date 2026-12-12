@@ -298,9 +298,12 @@ export default function Conversation() {
   }, [messages]);
 
   const grouped = useMemo(() => {
-    const free = (models ?? []).filter((m) => m.id.endsWith(":free") || m.id === "auto");
-    const paid = (models ?? []).filter((m) => !m.id.endsWith(":free") && m.id !== "auto");
-    return { free, paid };
+    const free = (models ?? []).filter(
+      (m) => (m.id.endsWith(":free") || m.id === "auto") && !m.label.startsWith("Pinned:"));
+    const paid = (models ?? []).filter(
+      (m) => !m.id.endsWith(":free") && m.id !== "auto" && !m.label.startsWith("Pinned:"));
+    const pinned = (models ?? []).filter((m) => m.label.startsWith("Pinned:"));
+    return { free, paid, pinned };
   }, [models]);
 
   return (
@@ -450,6 +453,13 @@ export default function Conversation() {
                   ))}
                 </optgroup>
               )}
+              {grouped.pinned.length > 0 && (
+                <optgroup label="Your pinned model">
+                  {grouped.pinned.map((option) => (
+                    <option key={option.id} value={option.id}>{option.label}</option>
+                  ))}
+                </optgroup>
+              )}
             </select>
             {busy ? (
               <button
@@ -476,12 +486,15 @@ export default function Conversation() {
         {quota?.kind === "shared" && (
           <p className="mt-2 text-right text-[11px] text-zinc-400">
             Free-tier requests today: {quota.used} / {quota.limit}
+            {typeof quota.wallet === "number" && ` · Wallet: $${quota.wallet.toFixed(2)}`}
           </p>
         )}
         {quota?.kind === "user_key" && typeof quota.usage === "number" && (
           <p className="mt-2 text-right text-[11px] text-zinc-400">
             Your key: ${quota.usage.toFixed(4)} used
             {typeof quota.limit === "number" ? ` of $${quota.limit}` : ""}
+            {typeof quota.wallet === "number" &&
+              ` · Wallet: $${quota.wallet.toFixed(2)}`}
           </p>
         )}
       </form>

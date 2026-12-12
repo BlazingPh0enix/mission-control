@@ -12,6 +12,11 @@ type KeyStatus = {
   free_models_hint?: string;
 };
 
+type ModelDetails = {
+  id: string; name: string; prompt_price: number; completion_price: number;
+  free: boolean; context_length: number | null; supports_tools: boolean;
+};
+
 /** BYOK: connect an OpenRouter key so the account can run its own turns (§7.11). */
 export default function Keys() {
   const navigate = useNavigate();
@@ -27,6 +32,9 @@ export default function Keys() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [tierSaved, setTierSaved] = useState(false);
+  const [walletDraft, setWalletDraft] = useState<string | null>(null);
+  const [pastedModel, setPastedModel] = useState("");
+  const [pinned, setPinned] = useState<{ id: string; label: string } | null>(null);
 
   useEffect(() => {
     if (status && !status.has_key) return; // stay on the page until a key is saved
@@ -62,7 +70,14 @@ export default function Keys() {
     setBusy(true);
     setError(null);
     try {
-      const updated = await api.put<Me>("/api/auth/credits", { has_credits: value });
+      const wallet = walletDraft === null
+        ? (me?.credit_wallet ?? null)
+        : (walletDraft.trim() === "" ? null : Number(walletDraft));
+      if (wallet !== null && (!Number.isFinite(wallet) || (wallet ?? 0) < 0)) {
+        throw new ApiError(400, "Wallet must be a number of dollars");
+      }
+      const updated = await api.put<Me>("/api/auth/credits",
+        { has_credits: value, wallet });
       setMe(updated);
       setTierSaved(true);
       window.setTimeout(() => setTierSaved(false), 4000);
@@ -71,6 +86,26 @@ export default function Keys() {
       await qc.refetchQueries({ queryKey: ["models"] });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not update the tier");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pinModel() {
+    setError(null);
+    setBusy(true);
+    try {
+      const id = pastedModel.trim();
+      const res = await api.put<{ custom_model: string; details: ModelDetails | null }>(
+        "/api/auth/model", { model: id || null });
+      setPinned(res.details
+        ? { id: res.custom_model ?? "",
+            label: `${res.details.name} — $${res.details.prompt_price.toFixed(2)} in / $${res.details.completion_price.toFixed(2)} out per 1M` }
+        : null);
+      setPastedModel("");
+      void qc.invalidateQueries({ queryKey: ["models"] });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not set the model");
     } finally {
       setBusy(false);
     }
@@ -180,6 +215,81 @@ export default function Keys() {
           {tierSaved && (
             <p className="mt-2 text-xs text-emerald-600">
               Tier updated — the model list in the chat changes immediately.
+            </p>
+          )}
+          {me?.has_credits && (
+            <label className="mt-3 block text-xs">
+              <span className="font-medium text-zinc-600 dark:text-zinc-300">
+                Wallet balance (USD) — how much credit you have
+              </span>
+              <div className="mt-1 flex gap-2">
+                <input
+                  type="number" min={0} step="0.01" inputMode="decimal"
+                  value={walletDraft ?? String(me.credit_wallet ?? "")}
+                  onChange={(e) => setWalletDraft(e.target.value)}
+                  placeholder="e.g. 10"
+                  aria-label="Wallet balance in USD"
+                  className="w-32 rounded-lg border border-zinc-300 bg-white px-2 py-1.5
+                             text-sm outline-none focus:border-emerald-500
+                             dark:border-zinc-600 dark:bg-zinc-900"
+                />
+                <button
+                  onClick={() => { setWalletDraft(walletDraft ?? ""); void setCredits(true); }}
+                  disabled={busy}
+                  className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs
+                             hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-600
+                             dark:hover:bg-zinc-800"
+                >
+                  Save wallet
+                </button>
+              </div>
+            </label>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm
+                        dark:border-zinc-800 dark:bg-zinc-900">
+          <h2 className="text-sm font-semibold">Use a specific model</h2>
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+            Copy a model id from{" "}
+            <a href="https://openrouter.ai/models" target="_blank" rel="noreferrer"
+               className="text-emerald-600 hover:underline">openrouter.ai/models</a>{" "}
+            (e.g. <code className="rounded bg-zinc-200/70 px-1 dark:bg-zinc-800">
+              qwen/qwen3-next-80b</code>) and paste it. Its price is checked with
+            OpenRouter, then the chat uses exactly that model.
+            {!me?.has_credits && " Free accounts can only pin free models."}
+          </p>
+          <div className="mt-3 flex gap-2">
+            <input
+              value={pastedModel}
+              onChange={(e) => setPastedModel(e.target.value)}
+              placeholder="vendor/model-name"
+              aria-label="OpenRouter model id"
+              className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-3
+                         py-2 text-sm outline-none focus:border-emerald-500
+                         dark:border-zinc-600 dark:bg-zinc-900"
+            />
+            <button
+              onClick={() => void pinModel()}
+              disabled={busy || !pastedModel.trim()}
+              className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold
+                         text-white transition hover:bg-emerald-500
+                         disabled:opacity-60"
+            >
+              {busy ? "Checking…" : "Pin model"}
+            </button>
+          </div>
+          {pinned && (
+            <p className="mt-2 rounded-lg border border-emerald-300/60 bg-emerald-50 px-3
+                          py-2 text-xs text-emerald-800 dark:border-emerald-800
+                          dark:bg-emerald-950/40 dark:text-emerald-300">
+              Pinned <strong>{pinned.id}</strong> — {pinned.label}. It is now in the
+              chat's model picker.
+            </p>
+          )}
+          {me?.custom_model && !pinned && (
+            <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+              Currently pinned: <strong>{me.custom_model}</strong>
             </p>
           )}
         </div>
