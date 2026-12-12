@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from backend.auth import current_user
 from kerbal_copilot.config import settings
-from kerbal_copilot.llm import model_options
+from kerbal_copilot.llm import key_info, model_options
 
 router = APIRouter(tags=["browse"])
 
@@ -18,16 +18,36 @@ def _user_db(request: Request):
 
 
 @router.get("/models")
-def models(uid: int = Depends(current_user)) -> list[dict]:
-    """(label, id) pairs for the chat composer's model picker (§7.11: labels only)."""
-    return [{"label": label, "id": model_id} for label, model_id in model_options(40)]
+def models(request: Request, uid: int = Depends(current_user)) -> list[dict]:
+    """Model picker options for THIS account: free-only for no-credit accounts,
+    the short curated cheap list for credited ones (§7.11: labels only)."""
+    user = _user_db(request).get_user_by_id(uid) or {}
+    mode = "credits" if user.get("has_credits") else "free"
+    return [{"label": label, "id": model_id}
+            for label, model_id in model_options(15, mode=mode)]
 
 
 @router.get("/quota")
 def quota(request: Request, uid: int = Depends(current_user)) -> dict:
-    """Requests made today against the shared key's daily free-tier budget."""
-    used = _user_db(request).requests_today()
-    return {"used": used, "limit": settings.daily_request_budget}
+    """Where this account's spend sits.
+
+    Free accounts run on the shared server key, so the server's daily budget is
+    the honest number. BYOK accounts are billed by OpenRouter against their own
+    key — report that instead of a cap they do not have.
+    """
+    user = _user_db(request).get_user_by_id(uid) or {}
+    if user.get("openrouter_key_enc"):
+        try:
+            key = _user_db(request).decrypt_openrouter_key(user["openrouter_key_enc"])
+            info = key_info(api_key=key)
+            return {"kind": "user_key", "usage": info.get("usage"),
+                    "limit": info.get("limit"), "has_credits": bool(user.get("has_credits"))}
+        except Exception as exc:  # rotated SECRET_KEY or a revoked key
+            return {"kind": "user_key", "error": str(exc),
+                    "has_credits": bool(user.get("has_credits"))}
+    return {"kind": "shared", "used": _user_db(request).requests_today(),
+            "limit": settings.daily_request_budget,
+            "has_credits": bool(user.get("has_credits"))}
 
 
 @router.get("/parts")

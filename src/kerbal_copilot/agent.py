@@ -89,10 +89,16 @@ def _scan_stream(chunks):
 
 class Agent:
     def __init__(self, db: PartsDB, user_db: UserDB, kb: KnowledgeBase,
-                 user_id: int | None = None, api_key: str | None = None):
+                 user_id: int | None = None, api_key: str | None = None,
+                 has_credits: bool = False):
         self.db, self.user_db, self.kb = db, user_db, kb
         self.user_id = user_id  # scope facts/builds/tools to one account (None = legacy)
         self.api_key = api_key  # BYOK: the caller's own OpenRouter key (None = server key)
+        # Free-tier accounts stay in the free pool; credited (and legacy/server)
+        # accounts may use the curated cheap list and the paid fallbacks.
+        self.use_credits = has_credits or user_id is None
+        self.chain_mode = "credits" if has_credits else "free"
+        self.allow_paid = has_credits or user_id is None
         self.last_budget: float | None = None
         self.schemas = tool_schemas(web_enabled=bool(settings.tavily_api_key))
         self.tools = make_tools(self, user_id)
@@ -130,7 +136,8 @@ class Agent:
     def _loop(self, messages: list[dict], steps: int, model=None) -> str:
         for _ in range(steps):
             msg = llm.chat(messages, tools=self.schemas, usage=self.user_db,
-                           model=model, api_key=self.api_key).choices[0].message
+                           model=model, api_key=self.api_key, mode=self.chain_mode,
+                           allow_paid=self.allow_paid).choices[0].message
             tool_calls, content = msg.tool_calls, msg.content or ""
             if not tool_calls:  # some free models write the call as text instead
                 tool_calls, content = recover_tool_calls(content, self.schemas)
@@ -147,7 +154,7 @@ class Agent:
         final = llm.chat(
             messages + [{"role": "user", "content": "Give your final answer now."}],
             tools=self.schemas, tool_choice="none", usage=self.user_db, model=model,
-            api_key=self.api_key,
+            api_key=self.api_key, mode=self.chain_mode, allow_paid=self.allow_paid,
         ).choices[0].message
         return recover_tool_calls(final.content, self.schemas)[1]  # drop any call markup
 
@@ -157,7 +164,8 @@ class Agent:
         for _ in range(steps):
             content, tool_calls = yield from _scan_stream(llm.stream(
                 messages, tools=self.schemas, usage=self.user_db, model=model,
-                api_key=self.api_key))
+                api_key=self.api_key, mode=self.chain_mode,
+                allow_paid=self.allow_paid))
             if not tool_calls:  # some free models write the call as text instead
                 tool_calls, content = recover_tool_calls(content, self.schemas)
             if not tool_calls:
@@ -175,7 +183,7 @@ class Agent:
         content, _ = yield from _scan_stream(llm.stream(
             messages + [{"role": "user", "content": "Give your final answer now."}],
             tools=self.schemas, tool_choice="none", usage=self.user_db, model=model,
-            api_key=self.api_key))
+            api_key=self.api_key, mode=self.chain_mode, allow_paid=self.allow_paid))
         content = recover_tool_calls(content, self.schemas)[1]  # drop any call markup
         messages.append({"role": "assistant", "content": content})
         yield {"type": "final", "text": content}

@@ -118,10 +118,16 @@ async def stream_chat(
     # BYOK (§7.11): users must bring their own OpenRouter key. The seeded admin
     # account keeps access to the server key from .env.
     user = user_db.get_user_by_id(uid)
-    api_key = (user_db.decrypt_openrouter_key(user["openrouter_key_enc"])
-               if user and user.get("openrouter_key_enc") else None)
+    api_key = None
+    if user and user.get("openrouter_key_enc"):
+        try:
+            api_key = user_db.decrypt_openrouter_key(user["openrouter_key_enc"])
+        except ValueError as exc:  # SECRET_KEY rotated: the stored key is unreadable
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                "Saved key can no longer be read — reconnect it") from exc
     if api_key is None and not (user and user.get("is_admin")):
         raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, "BYOK required")
+    has_credits = bool(user.get("has_credits")) or bool(user and user.get("is_admin"))
 
     history = user_db.agent_history(uid, chat_id)  # before the new user message
     message = body.message.strip()
@@ -130,7 +136,7 @@ async def stream_chat(
 
     def run_turn():
         agent = Agent(request.app.state.parts_db, user_db, request.app.state.kb,
-                      user_id=uid, api_key=api_key)
+                      user_id=uid, api_key=api_key, has_credits=has_credits)
         if chat["title"] == "New design" and auto_title:
             user_db.rename_chat(uid, chat_id, auto_title)
         user_db.add_chat_message(uid, chat_id, "user", message)

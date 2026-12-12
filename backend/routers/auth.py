@@ -23,11 +23,17 @@ class SignupIn(BaseModel):
     username: str = Field(min_length=2, max_length=32)
     email: EmailStr | None = None
     password: str = Field(min_length=8, max_length=128)
+    # Whether this account has OpenRouter credits (paid models) or runs free models
+    has_credits: bool = False
 
 
 class LoginIn(BaseModel):
     username: str
     password: str
+
+
+class CreditsIn(BaseModel):
+    has_credits: bool
 
 
 class UserOut(BaseModel):
@@ -36,6 +42,7 @@ class UserOut(BaseModel):
     email: str | None
     is_admin: bool
     has_openrouter_key: bool = False
+    has_credits: bool = False
 
 
 def _db(request: Request):
@@ -49,13 +56,15 @@ def signup(body: SignupIn, request: Request) -> UserOut:
                             "Username must be 2-32 chars: letters, digits, . - _")
     try:
         uid = _db(request).create_user(
-            body.username.strip(), body.email, _hasher.hash(body.password))
+            body.username.strip(), body.email, _hasher.hash(body.password),
+            has_credits=1 if body.has_credits else 0)
     except ValueError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     request.session.clear()  # rotate: a fresh session id for the new account
     request.session["uid"] = uid
     return UserOut(id=uid, username=body.username.strip(), email=body.email,
-                   is_admin=False, has_openrouter_key=False)
+                   is_admin=False, has_openrouter_key=False,
+                   has_credits=body.has_credits)
 
 
 @router.post("/login")
@@ -70,7 +79,20 @@ def login(body: LoginIn, request: Request) -> UserOut:
     request.session["uid"] = user["id"]
     return UserOut(id=user["id"], username=user["username"], email=user["email"],
                    is_admin=bool(user["is_admin"]),
-                   has_openrouter_key=bool(user.get("openrouter_key_enc")))
+                   has_openrouter_key=bool(user.get("openrouter_key_enc")),
+                   has_credits=bool(user.get("has_credits")))
+
+
+@router.put("/credits")
+def set_credits(body: CreditsIn, request: Request,
+                uid: int = Depends(current_user)) -> UserOut:
+    """Switch an account between the free-model pool and the curated paid list."""
+    _db(request).set_credits(uid, body.has_credits)
+    user = _db(request).get_user_by_id(uid)
+    return UserOut(id=user["id"], username=user["username"], email=user["email"],
+                   is_admin=bool(user["is_admin"]),
+                   has_openrouter_key=bool(user.get("openrouter_key_enc")),
+                   has_credits=bool(user.get("has_credits")))
 
 
 @router.post("/logout")
@@ -87,4 +109,5 @@ def me(request: Request, uid: int = Depends(current_user)) -> UserOut:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     return UserOut(id=user["id"], username=user["username"], email=user["email"],
                    is_admin=bool(user["is_admin"]),
-                   has_openrouter_key=bool(user.get("openrouter_key_enc")))
+                   has_openrouter_key=bool(user.get("openrouter_key_enc")),
+                   has_credits=bool(user.get("has_credits")))

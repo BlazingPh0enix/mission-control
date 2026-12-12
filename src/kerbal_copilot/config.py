@@ -43,6 +43,14 @@ class Settings(BaseSettings):
         "openai/gpt-oss-20b",
         "google/gemini-2.5-flash-lite"
     ]
+    # Short curated list for accounts that bought credits: cheap, tool-capable and
+    # accurate. Only these appear in the picker, and the default chain prefers them.
+    credit_models: list[str] = [
+        "google/gemini-2.5-flash-lite",
+        "deepseek/deepseek-v4-flash",
+        "openai/gpt-oss-20b",
+        "google/gemma-4-26b-a4b-it",
+    ]
     vision_models: list[str] = [
         "google/gemma-4-31b-it:free",
         "nvidia/nemotron-3.5-super-vl:free",

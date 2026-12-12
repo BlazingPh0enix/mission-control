@@ -19,6 +19,7 @@ USERS_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, "
     "username TEXT UNIQUE NOT NULL, email TEXT UNIQUE, password_hash TEXT NOT NULL, "
     "is_admin INTEGER NOT NULL DEFAULT 0, openrouter_key_enc TEXT, "
+    "has_credits INTEGER NOT NULL DEFAULT 0, "
     "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
 )
 CHATS_SCHEMA = (
@@ -83,9 +84,14 @@ def _run_migrations(conn, is_local: bool, path: Path | None = None) -> str:
     conn.execute(USERS_SCHEMA)
     if "users" not in existing:
         changes.append("created users table")
-    elif "openrouter_key_enc" not in _columns(conn, "users"):
-        conn.execute("ALTER TABLE users ADD COLUMN openrouter_key_enc TEXT")
-        changes.append("added openrouter_key_enc to users")
+    else:
+        if "openrouter_key_enc" not in _columns(conn, "users"):
+            conn.execute("ALTER TABLE users ADD COLUMN openrouter_key_enc TEXT")
+            changes.append("added openrouter_key_enc to users")
+        if "has_credits" not in _columns(conn, "users"):
+            conn.execute("ALTER TABLE users ADD COLUMN has_credits "
+                         "INTEGER NOT NULL DEFAULT 0")
+            changes.append("added has_credits to users")
     for statement in (CHATS_SCHEMA, CHAT_MESSAGES_SCHEMA, META_SCHEMA):
         conn.execute(statement)
     if "chats" not in existing:

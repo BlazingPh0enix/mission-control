@@ -18,6 +18,7 @@ SCHEMA = (
     ("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, "
      "username TEXT UNIQUE NOT NULL, email TEXT UNIQUE, password_hash TEXT NOT NULL, "
      "is_admin INTEGER NOT NULL DEFAULT 0, openrouter_key_enc TEXT, "
+     "has_credits INTEGER NOT NULL DEFAULT 0, "
      "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     ("CREATE TABLE IF NOT EXISTS builds (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, "
      "mission TEXT, build_json TEXT, report_json TEXT, status TEXT DEFAULT 'draft', "
@@ -39,7 +40,8 @@ SCHEMA = (
     ("CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, "
      "chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, "
      "role TEXT NOT NULL CHECK (role IN ('user','assistant')), "
-     "content TEXT, build_json TEXT, report_json TEXT)"),
+     "content TEXT, build_json TEXT, report_json TEXT, "
+     "created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)",
 )
 log = logging.getLogger(__name__)
@@ -76,6 +78,20 @@ class UserDB:
         with self._lock:
             for stmt in SCHEMA:
                 self.conn.execute(stmt)
+            # Databases created before a column existed need it added (idempotent)
+            have = {row[1] for row in
+                    self.conn.execute("PRAGMA table_info(users)").fetchall()}
+            for column, ddl in (("openrouter_key_enc", "TEXT"),
+                                ("has_credits", "INTEGER NOT NULL DEFAULT 0")):
+                if column not in have:
+                    self.conn.execute(f"ALTER TABLE users ADD COLUMN {column} {ddl}")
+            have_msgs = {row[1] for row in
+                         self.conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
+            if "created_at" not in have_msgs:  # SQLite can't default to CURRENT_TIMESTAMP here
+                self.conn.execute("ALTER TABLE chat_messages ADD COLUMN created_at TEXT")
+                self.conn.execute(
+                    "UPDATE chat_messages SET created_at = datetime('now') "
+                    "WHERE created_at IS NULL")
             self.conn.commit()
 
     def _q(self, sql: str, args=(), write: bool = False) -> list:
@@ -200,13 +216,13 @@ class UserDB:
 
     # users (accounts) ----------------------------------------------------------------
     def create_user(self, username: str, email: str | None, password_hash: str,
-                    is_admin: int = 0) -> int:
+                    is_admin: int = 0, has_credits: int = 0) -> int:
         with self._lock:
             try:
                 rows = self.conn.execute(
-                    "INSERT INTO users (username, email, password_hash, is_admin) "
-                    "VALUES (?,?,?,?) RETURNING id",
-                    (username, email, password_hash, is_admin)).fetchall()
+                    "INSERT INTO users (username, email, password_hash, is_admin, "
+                    "has_credits) VALUES (?,?,?,?,?) RETURNING id",
+                    (username, email, password_hash, is_admin, has_credits)).fetchall()
                 self.conn.commit()
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
@@ -216,18 +232,24 @@ class UserDB:
     @staticmethod
     def _user_row(row) -> dict:
         keys = ("id", "username", "email", "password_hash", "is_admin",
-                "openrouter_key_enc")
+                "openrouter_key_enc", "has_credits")
         return dict(zip(keys, row, strict=True))
 
     def get_user_by_username(self, username: str) -> dict | None:
         rows = self._q("SELECT id, username, email, password_hash, is_admin, "
-                       "openrouter_key_enc FROM users WHERE username = ?", (username,))
+                       "openrouter_key_enc, has_credits FROM users WHERE username = ?",
+                       (username,))
         return self._user_row(rows[0]) if rows else None
 
     def get_user_by_id(self, user_id: int) -> dict | None:
         rows = self._q("SELECT id, username, email, password_hash, is_admin, "
-                       "openrouter_key_enc FROM users WHERE id = ?", (user_id,))
+                       "openrouter_key_enc, has_credits FROM users WHERE id = ?",
+                       (user_id,))
         return self._user_row(rows[0]) if rows else None
+
+    def set_credits(self, user_id: int, has_credits: bool) -> None:
+        self._q("UPDATE users SET has_credits = ? WHERE id = ?",
+                (1 if has_credits else 0, user_id), write=True)
 
     def set_openrouter_key(self, user_id: int, key_enc: str) -> None:
         self._q("UPDATE users SET openrouter_key_enc = ? WHERE id = ?",
@@ -282,14 +304,15 @@ class UserDB:
         """Full message list for one chat (ownership checked via get_chat)."""
         if not self.get_chat(user_id, chat_id):
             raise KeyError(f"No chat with id {chat_id}")
-        rows = self._q("SELECT role, content, build_json, report_json FROM chat_messages "
-                       "WHERE chat_id = ? ORDER BY id", (chat_id,))
+        rows = self._q("SELECT role, content, build_json, report_json, created_at "
+                       "FROM chat_messages WHERE chat_id = ? ORDER BY id", (chat_id,))
         out = []
-        for role, content, build_json, report_json in rows:
+        for role, content, build_json, report_json, created in rows:
             out.append({
                 "role": role, "content": content or "",
                 "build": json.loads(build_json) if build_json else None,
                 "report": json.loads(report_json) if report_json else None,
+                "created_at": created,
             })
         return out
 
