@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from backend.auth import current_user
 from kerbal_copilot.config import settings
-from kerbal_copilot.llm import key_info, model_options
+from kerbal_copilot.llm import key_info, model_details, model_options
 
 router = APIRouter(tags=["browse"])
 
@@ -26,11 +26,25 @@ def models(request: Request, uid: int = Depends(current_user)) -> list[dict]:
     so the picker stays scannable (§7.11: labels only).
     """
     user = _user_db(request).get_user_by_id(uid) or {}
-    credited = bool(user.get("has_credits")) or bool(user.get("is_admin"))
-    mode = "credits" if credited else "free"
-    limit = 3 if credited else 4
-    return [{"label": label, "id": model_id}
-            for label, model_id in model_options(limit, mode=mode)]
+    if user.get("is_admin"):
+        mode, limit = "all", 40
+    elif user.get("has_credits"):
+        mode, limit = "credits", 3
+    else:
+        mode, limit = "free", 4
+    options = [{"label": label, "id": model_id}
+               for label, model_id in model_options(limit, mode=mode)]
+    custom = user.get("custom_model")
+    if custom and not any(o["id"] == custom for o in options):
+        details = model_details(custom)
+        if details:
+            label = (custom + " · free") if details["free"] else \
+                (f"{custom} · ${details['prompt_price']:.2f} in / "
+                 f"${details['completion_price']:.2f} out per 1M")
+        else:
+            label = custom
+        options.append({"label": f"Pinned: {label}", "id": custom})
+    return options
 
 
 @router.get("/quota")
@@ -42,18 +56,20 @@ def quota(request: Request, uid: int = Depends(current_user)) -> dict:
     key — report that instead of a cap they do not have.
     """
     user = _user_db(request).get_user_by_id(uid) or {}
+    credited = bool(user.get("has_credits")) or bool(user.get("is_admin"))
     if user.get("openrouter_key_enc"):
         try:
             key = _user_db(request).decrypt_openrouter_key(user["openrouter_key_enc"])
             info = key_info(api_key=key)
             return {"kind": "user_key", "usage": info.get("usage"),
-                    "limit": info.get("limit"), "has_credits": bool(user.get("has_credits"))}
+                    "limit": info.get("limit"), "has_credits": credited,
+                    "wallet": user.get("credit_wallet")}
         except Exception as exc:  # rotated SECRET_KEY or a revoked key
-            return {"kind": "user_key", "error": str(exc),
-                    "has_credits": bool(user.get("has_credits"))}
+            return {"kind": "user_key", "error": str(exc), "has_credits": credited,
+                    "wallet": user.get("credit_wallet")}
     return {"kind": "shared", "used": _user_db(request).requests_today(),
-            "limit": settings.daily_request_budget,
-            "has_credits": bool(user.get("has_credits"))}
+            "limit": settings.daily_request_budget, "has_credits": credited,
+            "wallet": user.get("credit_wallet")}
 
 
 @router.get("/parts")

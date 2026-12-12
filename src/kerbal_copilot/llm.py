@@ -224,6 +224,30 @@ def key_info(api_key: str | None = None) -> dict:
     return resp.json().get("data", {})
 
 
+def model_details(model_id: str) -> dict | None:
+    """Live details for one OpenRouter model id (None when it doesn't exist)."""
+    try:
+        data = httpx.get(f"{OPENROUTER_URL}/models", timeout=20).json()["data"]
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        log.warning("Model lookup failed (%s)", exc)
+        return None
+    for model in data:
+        if model.get("id") == model_id:
+            pricing = model.get("pricing") or {}
+            prompt = _per_million(pricing, "prompt")
+            completion = _per_million(pricing, "completion")
+            return {
+                "id": model_id,
+                "name": model.get("name") or model_id,
+                "prompt_price": round(prompt, 4),
+                "completion_price": round(completion, 4),
+                "free": model_id.endswith(":free") or (prompt == completion == 0),
+                "context_length": model.get("context_length"),
+                "supports_tools": "tools" in (model.get("supported_parameters") or []),
+            }
+    return None
+
+
 def _per_million(pricing: dict, key: str) -> float:
     """Price per 1M tokens (USD) from an OpenRouter pricing block; 0 when missing."""
     try:
@@ -237,8 +261,9 @@ def model_options(limit: int = 30, api_key: str | None = None,
     """(label, id) pairs for the UI model picker.
 
     mode='free' lists only free endpoints; mode='credits' lists ONLY the short
-    curated cheap-but-accurate set (settings.credit_models). Prices are USD per
-    1M tokens (in/out) and are shown as secondary text.
+    curated cheap-but-accurate set (settings.credit_models); mode='all' lists
+    every tool-capable model (for admins). Prices are USD per 1M tokens (in/out)
+    and are shown as secondary text.
     """
     try:
         data = httpx.get(f"{OPENROUTER_URL}/models", timeout=20).json()["data"]
@@ -255,7 +280,7 @@ def model_options(limit: int = 30, api_key: str | None = None,
         if mode == "credits":
             if model_id not in rank:
                 continue  # credited accounts see only the curated list
-        elif not is_free:
+        elif mode == "free" and not is_free:
             continue  # free accounts never see paid models
         pricing = model.get("pricing") or {}
         prompt, completion = _per_million(pricing, "prompt"), _per_million(pricing, "completion")

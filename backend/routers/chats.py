@@ -129,6 +129,13 @@ async def stream_chat(
         raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, "BYOK required")
     has_credits = bool(user.get("has_credits")) or bool(user and user.get("is_admin"))
 
+    # Model policy: free accounts may only pin :free models; credited/admin
+    # accounts may pin anything OpenRouter offers.
+    if body.model and not has_credits and not body.model.endswith(":free"):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"{body.model} is a paid model — this account is free-tier only")
+
     history = user_db.agent_history(uid, chat_id)  # before the new user message
     message = body.message.strip()
     auto_title = message[:48]

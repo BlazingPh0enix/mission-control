@@ -18,7 +18,7 @@ SCHEMA = (
     ("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, "
      "username TEXT UNIQUE NOT NULL, email TEXT UNIQUE, password_hash TEXT NOT NULL, "
      "is_admin INTEGER NOT NULL DEFAULT 0, openrouter_key_enc TEXT, "
-     "has_credits INTEGER NOT NULL DEFAULT 0, "
+     "has_credits INTEGER NOT NULL DEFAULT 0, credit_wallet REAL, custom_model TEXT, "
      "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     ("CREATE TABLE IF NOT EXISTS builds (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, "
      "mission TEXT, build_json TEXT, report_json TEXT, status TEXT DEFAULT 'draft', "
@@ -82,7 +82,9 @@ class UserDB:
             have = {row[1] for row in
                     self.conn.execute("PRAGMA table_info(users)").fetchall()}
             for column, ddl in (("openrouter_key_enc", "TEXT"),
-                                ("has_credits", "INTEGER NOT NULL DEFAULT 0")):
+                                ("has_credits", "INTEGER NOT NULL DEFAULT 0"),
+                                ("credit_wallet", "REAL"),
+                                ("custom_model", "TEXT")):
                 if column not in have:
                     self.conn.execute(f"ALTER TABLE users ADD COLUMN {column} {ddl}")
             have_msgs = {row[1] for row in
@@ -216,13 +218,15 @@ class UserDB:
 
     # users (accounts) ----------------------------------------------------------------
     def create_user(self, username: str, email: str | None, password_hash: str,
-                    is_admin: int = 0, has_credits: int = 0) -> int:
+                    is_admin: int = 0, has_credits: int = 0,
+                    credit_wallet: float | None = None) -> int:
         with self._lock:
             try:
                 rows = self.conn.execute(
                     "INSERT INTO users (username, email, password_hash, is_admin, "
-                    "has_credits) VALUES (?,?,?,?,?) RETURNING id",
-                    (username, email, password_hash, is_admin, has_credits)).fetchall()
+                    "has_credits, credit_wallet) VALUES (?,?,?,?,?,?) RETURNING id",
+                    (username, email, password_hash, is_admin, has_credits,
+                     credit_wallet)).fetchall()
                 self.conn.commit()
             except sqlite3.IntegrityError as exc:
                 self.conn.rollback()
@@ -232,24 +236,33 @@ class UserDB:
     @staticmethod
     def _user_row(row) -> dict:
         keys = ("id", "username", "email", "password_hash", "is_admin",
-                "openrouter_key_enc", "has_credits")
+                "openrouter_key_enc", "has_credits", "credit_wallet", "custom_model")
         return dict(zip(keys, row, strict=True))
 
+    _USER_COLS = ("id, username, email, password_hash, is_admin, "
+                  "openrouter_key_enc, has_credits, credit_wallet, custom_model")
+
     def get_user_by_username(self, username: str) -> dict | None:
-        rows = self._q("SELECT id, username, email, password_hash, is_admin, "
-                       "openrouter_key_enc, has_credits FROM users WHERE username = ?",
+        rows = self._q(f"SELECT {self._USER_COLS} FROM users WHERE username = ?",
                        (username,))
         return self._user_row(rows[0]) if rows else None
 
     def get_user_by_id(self, user_id: int) -> dict | None:
-        rows = self._q("SELECT id, username, email, password_hash, is_admin, "
-                       "openrouter_key_enc, has_credits FROM users WHERE id = ?",
-                       (user_id,))
+        rows = self._q(f"SELECT {self._USER_COLS} FROM users WHERE id = ?", (user_id,))
         return self._user_row(rows[0]) if rows else None
 
-    def set_credits(self, user_id: int, has_credits: bool) -> None:
-        self._q("UPDATE users SET has_credits = ? WHERE id = ?",
-                (1 if has_credits else 0, user_id), write=True)
+    def set_credits(self, user_id: int, has_credits: bool,
+                    wallet: float | None = None) -> None:
+        if wallet is None:
+            self._q("UPDATE users SET has_credits = ? WHERE id = ?",
+                    (1 if has_credits else 0, user_id), write=True)
+            return
+        self._q("UPDATE users SET has_credits = ?, credit_wallet = ? WHERE id = ?",
+                (1 if has_credits else 0, wallet, user_id), write=True)
+
+    def set_custom_model(self, user_id: int, model: str | None) -> None:
+        self._q("UPDATE users SET custom_model = ? WHERE id = ?",
+                (model, user_id), write=True)
 
     def set_openrouter_key(self, user_id: int, key_enc: str) -> None:
         self._q("UPDATE users SET openrouter_key_enc = ? WHERE id = ?",
