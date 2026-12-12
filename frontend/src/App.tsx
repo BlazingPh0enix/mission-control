@@ -15,7 +15,8 @@ function Home() {
     return <div className="grid min-h-dvh place-items-center text-zinc-400">Loading…</div>;
   }
   if (!me) return <Navigate to="/signin" replace />;
-  return <Navigate to={me.has_openrouter_key ? "/chat" : "/settings"} replace />;
+  return <Navigate to={me.has_openrouter_key || me.is_admin ? "/chat" : "/settings"}
+                     replace />;
 }
 
 export default function App() {
@@ -24,7 +25,14 @@ export default function App() {
       <Route path="/" element={<Home />} />
       <Route path="/signin" element={<SignIn />} />
       <Route path="/signup" element={<SignUp />} />
-      <Route path="/settings" element={<Keys />} />
+      <Route
+        path="/settings"
+        element={
+          <RequireAuth>
+            <Keys />
+          </RequireAuth>
+        }
+      />
       <Route
         path="/chat"
         element={

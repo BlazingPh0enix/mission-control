@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, type Me } from "../lib/api";
+import { useMe, useSetMe } from "../lib/auth";
 import { PrimaryButton } from "./SignIn";
 
 type KeyStatus = {
@@ -15,6 +16,8 @@ type KeyStatus = {
 export default function Keys() {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { data: me } = useMe();
+  const setMe = useSetMe();
   const { data: status, isLoading } = useQuery({
     queryKey: ["keystatus"],
     queryFn: () => api.get<KeyStatus>("/api/keys/openrouter"),
@@ -54,6 +57,20 @@ export default function Keys() {
     }
   }
 
+  async function setCredits(value: boolean) {
+    setBusy(true);
+    try {
+      const updated = await api.put<Me>("/api/auth/credits", { has_credits: value });
+      setMe(updated);
+      // The model list is per-account, so it must be refetched after the switch.
+      void qc.invalidateQueries({ queryKey: ["models"] });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not update the tier");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const usage = status?.info?.usage as number | undefined;
   const limit = status?.info?.limit as number | undefined;
 
@@ -65,9 +82,11 @@ export default function Keys() {
           <h1 className="text-xl font-bold">🔑 Connect your OpenRouter key</h1>
           <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
             Kerbal Copilot is free — <strong>you bring your own model key</strong>.
-            Every chat turn runs on <em>your</em> OpenRouter key with{" "}
-            <em>your</em> free-tier quota, so the service never pays for your usage
-            and your key is stored encrypted.
+            Every chat turn runs on <em>your</em> OpenRouter key, so the service never
+            pays for your usage and your key is stored encrypted.
+            {me?.has_credits
+              ? " Your key has credits, so only cheap, accurate models are offered."
+              : " Without credits it uses free models only and never charges you."}
           </p>
 
           <ol className="mt-4 list-inside list-decimal space-y-1 text-sm
@@ -81,10 +100,13 @@ export default function Keys() {
               Create a key at{" "}
               <a href="https://openrouter.ai/settings/keys" target="_blank"
                  rel="noreferrer" className="text-emerald-600 hover:underline">
-                openrouter.ai/settings/keys</a> — no credit needed
+                openrouter.ai/settings/keys</a>
             </li>
-            <li>Paste it below. Free models (the <code>:free</code> ones the
-              copilot prefers) work immediately</li>
+            <li>
+              {me?.has_credits
+                ? "Paste it below. Add a few dollars of credit — a design usually costs cents."
+                : "Paste it below. Free models work immediately; no payment needed."}
+            </li>
           </ol>
 
           {isLoading ? (
@@ -116,11 +138,13 @@ export default function Keys() {
             <div className="mt-6 space-y-3">
               <input
                 type="password"
+                aria-label="OpenRouter API key"
                 placeholder="sk-or-v1-…"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm
                            outline-none focus:border-emerald-500
+                           focus-visible:ring-2 focus-visible:ring-emerald-500/40
                            dark:border-zinc-700 dark:bg-zinc-800"
               />
               {error && <p className="text-sm text-red-500">{error}</p>}
@@ -129,6 +153,23 @@ export default function Keys() {
               </PrimaryButton>
             </div>
           )}
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm
+                        dark:border-zinc-800 dark:bg-zinc-900">
+          <h2 className="text-sm font-semibold">Model tier</h2>
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+            {me?.has_credits
+              ? "Your key has credits, so the picker shows a short list of cheap, accurate models."
+              : "No credits: the copilot uses free models only and never charges you."}
+          </p>
+          <label className="mt-3 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(me?.has_credits)}
+                   disabled={busy || !me}
+                   onChange={(e) => void setCredits(e.target.checked)}
+                   className="accent-emerald-600" />
+            My OpenRouter account has credits
+          </label>
         </div>
 
         <div className="text-center">

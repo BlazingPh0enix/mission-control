@@ -10,6 +10,7 @@ export default function SignUp() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [hasCredits, setHasCredits] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -22,6 +23,7 @@ export default function SignUp() {
         username: username.trim(),
         email: email.trim() || null,
         password,
+        has_credits: hasCredits,
       });
       setMe(me);
       navigate("/settings");  // BYOK: new users connect their OpenRouter key first
@@ -58,6 +60,36 @@ export default function SignUp() {
           required
           minLength={8}
         />
+        <fieldset className="rounded-xl border border-zinc-200 p-3 text-sm
+                             dark:border-zinc-700">
+          <legend className="px-1 text-xs font-medium text-zinc-500">
+            OpenRouter balance
+          </legend>
+          <div className="space-y-2">
+            <label className="flex items-start gap-2">
+              <input type="radio" name="credits" checked={!hasCredits}
+                     onChange={() => setHasCredits(false)}
+                     className="mt-1 accent-emerald-600" />
+              <span>
+                <strong>No credits</strong> — free models only
+                <span className="block text-xs text-zinc-500">
+                  Nothing is ever charged. Some free models are weaker at tool calls.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input type="radio" name="credits" checked={hasCredits}
+                     onChange={() => setHasCredits(true)}
+                     className="mt-1 accent-emerald-600" />
+              <span>
+                <strong>I have credits</strong> — cheap, accurate models
+                <span className="block text-xs text-zinc-500">
+                  Only a short list of low-cost models is shown; typical turns cost cents.
+                </span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
         {error && <p className="text-sm text-red-500">{error}</p>}
         <PrimaryButton disabled={busy}>{busy ? "Creating…" : "Create account"}</PrimaryButton>
       </form>
