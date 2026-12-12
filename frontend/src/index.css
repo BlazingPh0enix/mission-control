@@ -1,7 +1,12 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
-/* Design tokens (§4.5 of MIGRATION.md). The theme switch re-uses these. */
+/* Tailwind v4 ships the `dark:` variant as a prefers-color-scheme media query.
+   Declare it as a class-based variant so the tri-state switch can drive it
+   (the .dark class is set by lib/theme.ts and the pre-paint script). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens (§4.5). The theme switch re-uses these. */
 :root {
   --color-accent: #10b981;
   --color-accent-strong: #059669;
@@ -10,4 +15,9 @@
 html.dark {
   --color-accent: #34d399;
   --color-accent-strong: #10b981;
+}
+
+/* Readable prose measure for assistant replies (~72 characters). */
+.prose-chat {
+  max-width: 72ch;
 }

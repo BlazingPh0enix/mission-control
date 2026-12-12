@@ -4,16 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Kerbal Copilot</title>
-    <script>
-      // Apply the stored theme before first paint (full switch lands in phase 6).
-      try {
-        var t = localStorage.theme;
-        if (t === "dark" || (t !== "light" &&
-            window.matchMedia("(prefers-color-scheme: dark)").matches)) {
-          document.documentElement.classList.add("dark");
-        }
-      } catch {}
-    </script>
+    <meta name="description"
+          content="AI rocket-design copilot for modded Kerbal Space Program 1.12 — designs from your installed parts, computes Δv/TWR, draws the staging." />
+    <meta name="theme-color" content="#0f1115" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Kerbal Copilot" />
+    <meta property="og:description"
+          content="Describe a mission; get a rocket built from your modded KSP parts, with Δv, TWR and staging." />
+    <meta property="og:image" content="/favicon.svg" />
+    <meta name="twitter:card" content="summary" />
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

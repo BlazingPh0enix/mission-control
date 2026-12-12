@@ -11,7 +11,13 @@ const OPTIONS: [Theme, string][] = [
 export default function ThemeToggle() {
   const [theme, setTheme] = useState<Theme>("system");
 
-  useEffect(() => setTheme(loadTheme()), []);
+  // Re-apply the stored theme on mount: before this the button only moved a
+  // class the CSS ignored.
+  useEffect(() => {
+    const stored = loadTheme();
+    applyTheme(stored);
+    setTheme(stored);
+  }, []);
 
   // follow the OS while in system mode
   useEffect(() => {
@@ -23,12 +29,14 @@ export default function ThemeToggle() {
   }, [theme]);
 
   return (
-    <div className="flex overflow-hidden rounded-lg border border-zinc-300 text-xs
+    <div role="group" aria-label="Theme"
+         className="flex shrink-0 overflow-hidden rounded-lg border border-zinc-300 text-xs
                     dark:border-zinc-700">
       {OPTIONS.map(([value, label]) => (
         <button
           key={value}
           onClick={() => { setTheme(value); applyTheme(value); }}
+          aria-pressed={theme === value}
           className={
             "px-2 py-1 transition " +
             (theme === value
