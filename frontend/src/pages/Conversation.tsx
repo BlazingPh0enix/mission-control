@@ -175,7 +175,7 @@ export default function Conversation() {
     void qc.invalidateQueries({ queryKey: ["quota"] });
   };
 
-  const runTurn = useCallback(async (message: string) => {
+  const runTurn = useCallback(async (message: string, appendUser = true) => {
     if (busy || !Number.isFinite(id)) return;
     setBusy(true);
     setError(null);
@@ -183,8 +183,10 @@ export default function Conversation() {
     setNeedsKey(false);
     setStreamText("");
     setStatus(null);
-    setMessages((prev) => [...prev, { role: "user", content: message,
-                                     build: null, report: null }]);
+    if (appendUser) {
+      setMessages((prev) => [...prev, { role: "user", content: message,
+                                       build: null, report: null }]);
+    }
     setAtBottom(true);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -262,12 +264,12 @@ export default function Conversation() {
 
   function retry() {
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
-    if (lastUser) void runTurn(lastUser.content);
+    if (lastUser) void runTurn(lastUser.content, false);
   }
 
   function regenerate() {
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
-    if (lastUser) void runTurn(lastUser.content);
+    if (lastUser) void runTurn(lastUser.content, false);
   }
 
   function onComposerKey(e: KeyboardEvent<HTMLTextAreaElement>) {
